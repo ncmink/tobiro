@@ -389,6 +389,9 @@ const (
 	PublicUnverified  PublicVerification = "unverified"
 	PublicReachable   PublicVerification = "reachable"
 	PublicUnreachable PublicVerification = "unreachable"
+	// PublicHTTPError means the edge answered, but with 404 or 5xx — the route
+	// or the local app does not serve this URL.
+	PublicHTTPError PublicVerification = "http_error"
 )
 
 // PublicationRuntime is in-memory state for one publication.

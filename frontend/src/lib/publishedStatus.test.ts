@@ -46,6 +46,15 @@ describe('publishedPresentation', () => {
     assert.equal(status.primary, 'configure_tunnel')
   })
 
+  it('treats a public HTTP 404 as an error, not reachable', () => {
+    const status = publishedPresentation(
+      service(),
+      runtime({ process: 'running', tunnel: 'connected', origin: 'available', public: 'http_error' }),
+    )
+    assert.equal(status.id, 'public_error')
+    assert.equal(status.tone, 'warn')
+  })
+
   it('does not treat a connected tunnel as publicly reachable', () => {
     const status = publishedPresentation(
       service(),

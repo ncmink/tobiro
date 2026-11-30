@@ -15,6 +15,7 @@ import {
   publishedPresentation,
   publishedToneClasses,
 } from '@/lib/publishedStatus'
+import { OpenPublishedServiceURL } from '@/api'
 import { usePublishedStore } from '@/stores/published'
 import type { main } from '@/lib/bindings'
 
@@ -29,6 +30,7 @@ const formSavingHint = ref('')
 const detailId = ref<string | null>(null)
 const actionError = ref('')
 const busy = ref('')
+const verifyingId = ref('')
 const copiedId = ref('')
 
 const consentTarget = ref<main.PublishedServiceView | null>(null)
@@ -177,19 +179,27 @@ async function copyPublic(svc: main.PublishedServiceView) {
   }, 1500)
 }
 
-function openPublic(svc: main.PublishedServiceView) {
-  const url = svc.publicUrl || `https://${svc.publicHostname}${svc.publicPath || ''}`
-  window.open(url, '_blank', 'noopener,noreferrer')
+async function openPublic(svc: main.PublishedServiceView) {
+  actionError.value = ''
+  try {
+    await OpenPublishedServiceURL(svc.id)
+  } catch (e) {
+    actionError.value = e instanceof Error ? e.message : String(e)
+  }
 }
 
 async function runVerifyPublic(id: string) {
+  if (verifyingId.value) return
+  verifyingId.value = id
   verifyDetail.value = ''
   try {
     const res = await store.verifyPublic(id)
-    verifyDetail.value = res?.detail ? `${res.state}: ${res.detail}` : String(res?.state ?? 'unknown')
+    verifyDetail.value = res?.detail || String(res?.state ?? 'unknown')
     if (detailId.value === id) await store.detail(id)
   } catch (e) {
     verifyDetail.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    verifyingId.value = ''
   }
 }
 
@@ -378,9 +388,13 @@ onUnmounted(() => store.stopPolling())
         :service="selected"
         :runtime="selectedRuntime"
         :busy="busy === selected.id"
+        :verifying="verifyingId === selected.id"
+        :copied="copiedId === selected.id"
         :verify-detail="verifyDetail"
         @close="closeDetail"
         @primary="runPrimary(selected)"
+        @start="runStart(selected)"
+        @stop="runStop(selected.id)"
         @restart="runRestart(selected.id)"
         @edit="editTarget = selected"
         @verify="runVerifyPublic(selected.id)"

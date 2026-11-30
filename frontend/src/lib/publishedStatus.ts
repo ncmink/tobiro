@@ -9,6 +9,7 @@ export type PublishedPresentation =
   | 'waiting_for_local'
   | 'public_unverified'
   | 'reachable'
+  | 'public_error'
   | 'reconnecting'
   | 'needs_attention'
   | 'stopping'
@@ -113,7 +114,17 @@ export function publishedPresentation(
         )
       }
       if (pub === 'reachable') {
-        return style('reachable', 'Reachable', 'ok', false, 'stop', 'Fresh public verification succeeded.')
+        return style('reachable', 'Reachable', 'ok', false, 'stop', 'The public URL answered through the tunnel.')
+      }
+      if (pub === 'http_error') {
+        return style(
+          'public_error',
+          'Public URL returns an error',
+          'warn',
+          false,
+          'verify_public',
+          'The tunnel works, but this URL returns 404/5xx. Check the public path against the ingress rules or the app routes.',
+        )
       }
       if (pub === 'unreachable') {
         return style(
@@ -197,7 +208,8 @@ export function stageLabel(kind: 'process' | 'tunnel' | 'origin' | 'public', val
       if (v === 'checking') return 'Checking'
       return 'Unknown'
     case 'public':
-      if (v === 'reachable') return 'Verified reachable'
+      if (v === 'reachable') return 'Reachable'
+      if (v === 'http_error') return 'HTTP error'
       if (v === 'unreachable') return 'Unreachable'
       if (v === 'unverified') return 'Not verified'
       return 'Unknown'
@@ -221,7 +233,7 @@ export function summarisePublished(
   for (const svc of services) {
     const status = publishedPresentation(svc, runtimes[svc.id])
     if (status.id === 'reachable') reachable += 1
-    else if (status.id === 'needs_attention') needsAttention += 1
+    else if (status.id === 'needs_attention' || status.id === 'public_error') needsAttention += 1
     else if (status.id === 'stopped') stopped += 1
   }
   return { total: services.length, reachable, needsAttention, stopped }
@@ -242,7 +254,7 @@ export function primaryActionLabel(action: PublishedPrimaryAction): string {
     case 'check_local':
       return 'Check local service'
     case 'verify_public':
-      return 'Verify endpoint'
+      return 'Verify again'
     default:
       return ''
   }

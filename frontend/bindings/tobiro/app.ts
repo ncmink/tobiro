@@ -335,6 +335,14 @@ export function OpenPrivacySettings(pane: string): $CancellablePromise<void> {
 }
 
 /**
+ * OpenPublishedServiceURL opens the service's public HTTPS URL in the system
+ * browser (window.open is a no-op inside the Wails webview).
+ */
+export function OpenPublishedServiceURL(serviceID: string): $CancellablePromise<void> {
+    return $Call.ByID(1934005829, serviceID);
+}
+
+/**
  * PickTunnelConfigFile lets the user choose a cloudflared ingress YAML.
  */
 export function PickTunnelConfigFile(): $CancellablePromise<string> {

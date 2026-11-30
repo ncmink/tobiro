@@ -53,11 +53,24 @@ func observePublic(ctx context.Context, profile domain.PublishedServiceProfile) 
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, publicProbeLimit))
-	detail := fmt.Sprintf("public HTTP %d", res.StatusCode)
-	if res.StatusCode == http.StatusUnauthorized {
-		detail += " (MCP authorization not verified)"
-	}
-	if res.StatusCode > 0 {
+	return classifyPublicStatus(res.StatusCode)
+}
+
+// classifyPublicStatus maps an HTTP status from the public URL to a verdict.
+// 401/403/405/406 still prove the request reached the app (MCP endpoints
+// commonly reject a bare GET), so they count as reachable.
+func classifyPublicStatus(code int) (domain.PublicVerification, string) {
+	detail := fmt.Sprintf("public HTTP %d", code)
+	switch {
+	case code == http.StatusNotFound:
+		return domain.PublicHTTPError, detail + " — no route for this path (check the ingress path or the app's route)"
+	case code == 530 || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout:
+		return domain.PublicUnreachable, detail + " — Cloudflare could not reach the local service through the tunnel"
+	case code >= 500:
+		return domain.PublicHTTPError, detail + " — the local service returned a server error"
+	case code == http.StatusUnauthorized:
+		return domain.PublicReachable, detail + " (MCP authorization not verified)"
+	case code > 0:
 		return domain.PublicReachable, detail
 	}
 	return domain.PublicUnreachable, detail

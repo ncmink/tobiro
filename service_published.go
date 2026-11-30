@@ -319,6 +319,20 @@ func (a *App) VerifyPublicEndpoint(serviceID string) (PublicEndpointVerifyView, 
 	return PublicEndpointVerifyView{State: state, Detail: detail}, nil
 }
 
+// OpenPublishedServiceURL opens the service's public HTTPS URL in the system
+// browser (window.open is a no-op inside the Wails webview).
+func (a *App) OpenPublishedServiceURL(serviceID string) error {
+	profile, err := a.publisher.Profile(serviceID)
+	if err != nil {
+		return a.describe(err)
+	}
+	raw := profile.PublicURL()
+	if !strings.HasPrefix(raw, "https://") {
+		return fmt.Errorf("this service has no public URL")
+	}
+	return application.Get().Browser.OpenURL(raw)
+}
+
 func (a *App) startPublishedAtLaunch() {
 	if a.publisher == nil || a.ctx == nil {
 		return

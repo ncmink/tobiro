@@ -382,6 +382,12 @@ export enum PublicVerification {
     PublicUnverified = "unverified",
     PublicReachable = "reachable",
     PublicUnreachable = "unreachable",
+
+    /**
+     * PublicHTTPError means the edge answered, but with 404 or 5xx — the route
+     * or the local app does not serve this URL.
+     */
+    PublicHTTPError = "http_error",
 };
 
 /**
