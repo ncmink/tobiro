@@ -7,7 +7,8 @@ package domain
 // persisting that answer.
 const (
 	EventSessionChanged = "session:changed"
-	EventProfileChanged = "profile:changed"
+	EventProfileChanged      = "profile:changed"
+	EventPublicationChanged  = "publication:changed"
 	EventLogAppended    = "log:appended"
 
 	// EventConnectRequested is raised when another biebie.net application asks

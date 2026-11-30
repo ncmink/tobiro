@@ -472,6 +472,18 @@ function requestOpenNative(connection: main.ConnectionView) {
             </svg>
           </button>
           <RouterLink
+            :to="{ name: 'published' }"
+            class="no-drag icon-action"
+            aria-label="Published Services"
+            title="Published Services"
+          >
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.6 9h16.8M3.6 15h16.8" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
+            </svg>
+          </RouterLink>
+          <RouterLink
             :to="{ name: 'settings' }"
             class="no-drag icon-action"
             aria-label="Settings"

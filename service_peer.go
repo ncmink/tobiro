@@ -117,6 +117,9 @@ func (a *App) shutdown(context.Context) {
 	// them. A listener left bound after the application exits would be a local
 	// port that answers and then goes nowhere.
 	a.tunnels.Shutdown()
+	if a.publisher != nil {
+		a.publisher.Shutdown()
+	}
 }
 
 // requestConnect records a request from another application and nudges the UI.

@@ -20,7 +20,8 @@ const (
 	dataFileName = "data.json"
 
 	// schemaVer 3 added update check preferences.
-	schemaVer = 3
+	// schemaVer 4 added published service profiles (metadata only; no secrets).
+	schemaVer = 4
 )
 
 // Data is the on-disk document.
@@ -48,6 +49,10 @@ type Data struct {
 
 	// LastUpdateCheckAt is when Tobiro last contacted GitHub (RFC3339).
 	LastUpdateCheckAt string `json:"lastUpdateCheckAt,omitempty"`
+
+	// PublishedServices holds tunnel publication profiles. Tunnel tokens live
+	// only in the OS credential store via SecretRef on each profile.
+	PublishedServices []domain.PublishedServiceProfile `json:"publishedServices,omitempty"`
 }
 
 func newData() *Data {
@@ -124,6 +129,9 @@ func Open(path string) (*Store, error) {
 	}
 	if loaded.SchemaVersion < 3 {
 		loaded.AutoCheckUpdates = true
+	}
+	if loaded.PublishedServices == nil {
+		loaded.PublishedServices = []domain.PublishedServiceProfile{}
 	}
 	loaded.SchemaVersion = schemaVer
 	s.data = &loaded

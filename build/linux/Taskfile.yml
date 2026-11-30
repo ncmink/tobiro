@@ -180,7 +180,7 @@ tasks:
 
   run:
     cmds:
-      - '{{.BIN_DIR}}/{{.APP_NAME}}'
+      - 'FRONTEND_DEVSERVER_URL=http://localhost:{{.VITE_PORT}} {{.BIN_DIR}}/{{.APP_NAME}}'
 
   sign:deb:
     summary: Signs the DEB package

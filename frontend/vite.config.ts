@@ -7,7 +7,7 @@ import wails from '@wailsio/runtime/plugins/vite'
 export default defineConfig({
   server: {
     host: '127.0.0.1',
-    port: Number(process.env.WAILS_VITE_PORT) || 5173,
+    port: 9246,
     strictPort: true,
   },
   plugins: [vue(), tailwindcss(), wails('./bindings')],

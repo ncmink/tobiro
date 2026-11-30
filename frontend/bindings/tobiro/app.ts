@@ -70,6 +70,13 @@ export function CreateConnection(input: domain$0.ProfileInput): $CancellableProm
 }
 
 /**
+ * CreatePublishedService stores a new publication profile.
+ */
+export function CreatePublishedService(input: $models.PublishedServiceInputView): $CancellablePromise<$models.PublishedServiceView> {
+    return $Call.ByID(783699352, input);
+}
+
+/**
  * DeleteConnection removes a profile along with its accounts and their secrets.
  */
 export function DeleteConnection(profileID: string): $CancellablePromise<void> {
@@ -81,6 +88,20 @@ export function DeleteConnection(profileID: string): $CancellablePromise<void> {
  */
 export function DeleteCredential(credentialID: string): $CancellablePromise<void> {
     return $Call.ByID(2865671487, credentialID);
+}
+
+/**
+ * DeletePublishedService removes a profile after stopping a running connector.
+ */
+export function DeletePublishedService(serviceID: string): $CancellablePromise<void> {
+    return $Call.ByID(1221693603, serviceID);
+}
+
+/**
+ * DetectCloudflared reports whether cloudflared is installed and supported.
+ */
+export function DetectCloudflared(override: string): $CancellablePromise<$models.CloudflaredDetectView> {
+    return $Call.ByID(1993362779, override);
 }
 
 /**
@@ -178,6 +199,36 @@ export function GetNetworkDiagnosis(profileID: string): $CancellablePromise<doma
     return $Call.ByID(5687616, profileID);
 }
 
+/**
+ * GetPublicationLogs returns bounded connector log lines.
+ */
+export function GetPublicationLogs(serviceID: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1473018120, serviceID);
+}
+
+/**
+ * GetPublicationStatus returns runtime health for a publication.
+ */
+export function GetPublicationStatus(serviceID: string): $CancellablePromise<$models.PublishedServiceRuntimeView> {
+    return $Call.ByID(2624680525, serviceID);
+}
+
+/**
+ * GetPublishSetupScript returns the tunnel setup script for a platform with
+ * the dialog values filled in as arguments. No secrets are involved: the
+ * script uses the user's own `cloudflared tunnel login`.
+ */
+export function GetPublishSetupScript(input: $models.PublishSetupInput): $CancellablePromise<$models.PublishSetupScriptView> {
+    return $Call.ByID(1023025124, input);
+}
+
+/**
+ * GetPublishedService returns one publication profile.
+ */
+export function GetPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
+    return $Call.ByID(34840698, serviceID);
+}
+
 export function GetUpdateSettings(): $CancellablePromise<$models.UpdateSettingsView> {
     return $Call.ByID(2657667211);
 }
@@ -216,6 +267,13 @@ export function ListGroups(): $CancellablePromise<domain$0.GroupView[] | null> {
  */
 export function ListProviderStatus(): $CancellablePromise<domain$0.ProviderStatusView[] | null> {
     return $Call.ByID(1959690258);
+}
+
+/**
+ * ListPublishedServices returns every publication profile with summary metadata.
+ */
+export function ListPublishedServices(): $CancellablePromise<$models.PublishedServiceView[] | null> {
+    return $Call.ByID(1080622517);
 }
 
 /**
@@ -277,6 +335,13 @@ export function OpenPrivacySettings(pane: string): $CancellablePromise<void> {
 }
 
 /**
+ * PickTunnelConfigFile lets the user choose a cloudflared ingress YAML.
+ */
+export function PickTunnelConfigFile(): $CancellablePromise<string> {
+    return $Call.ByID(2944380258);
+}
+
+/**
  * ProceedNativeFill tells a pending native-login countdown to continue typing.
  */
 export function ProceedNativeFill(requestID: string): $CancellablePromise<void> {
@@ -290,6 +355,13 @@ export function ProceedNativeFill(requestID: string): $CancellablePromise<void> 
  */
 export function ReadSSHCommand(command: string): $CancellablePromise<domain$0.SSHCommand> {
     return $Call.ByID(1755598038, command);
+}
+
+/**
+ * RecordPublicationConsent stores user acknowledgement for the current revision.
+ */
+export function RecordPublicationConsent(input: $models.PublicationConsentInput): $CancellablePromise<$models.PublishedServiceView> {
+    return $Call.ByID(3054223184, input);
 }
 
 /**
@@ -311,6 +383,20 @@ export function RefreshStatus(): $CancellablePromise<domain$0.SessionView[] | nu
  */
 export function ResetFillShortcut(): $CancellablePromise<void> {
     return $Call.ByID(3787756871);
+}
+
+/**
+ * RestartPublishedService stops then starts the connector.
+ */
+export function RestartPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
+    return $Call.ByID(2946865757, serviceID);
+}
+
+/**
+ * SavePublishSetupScript writes the setup script to a user-chosen file.
+ */
+export function SavePublishSetupScript(input: $models.PublishSetupInput): $CancellablePromise<string> {
+    return $Call.ByID(1600409751, input);
 }
 
 /**
@@ -376,6 +462,20 @@ export function ShowFillShortcutIntro(): $CancellablePromise<void> {
 }
 
 /**
+ * StartPublishedService runs cloudflared for a publication profile.
+ */
+export function StartPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
+    return $Call.ByID(986421570, serviceID);
+}
+
+/**
+ * StopPublishedService stops the owned connector.
+ */
+export function StopPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
+    return $Call.ByID(1240991408, serviceID);
+}
+
+/**
  * SubmitOTP delivers a one-time code to the waiting connection attempt. The
  * code is consumed in memory and never stored.
  */
@@ -415,4 +515,26 @@ export function UpdateConnection(profileID: string, input: domain$0.ProfileInput
  */
 export function UpdateCredential(credentialID: string, input: domain$0.CredentialInput): $CancellablePromise<domain$0.CredentialView> {
     return $Call.ByID(2832677181, credentialID, input);
+}
+
+/**
+ * UpdatePublishedService edits a publication profile.
+ */
+export function UpdatePublishedService(serviceID: string, input: $models.PublishedServiceInputView): $CancellablePromise<$models.PublishedServiceView> {
+    return $Call.ByID(1395275221, serviceID, input);
+}
+
+/**
+ * ValidatePublishedIngress runs `cloudflared tunnel --config <file> ingress validate`
+ * (plus `ingress rule <publicUrl>` when valid) so users need not copy commands.
+ */
+export function ValidatePublishedIngress(input: $models.IngressValidateInput): $CancellablePromise<$models.IngressValidationView> {
+    return $Call.ByID(1367979598, input);
+}
+
+/**
+ * VerifyPublicEndpoint explicitly probes the configured public HTTPS URL.
+ */
+export function VerifyPublicEndpoint(serviceID: string): $CancellablePromise<$models.PublicEndpointVerifyView> {
+    return $Call.ByID(3396457540, serviceID);
 }

@@ -20,6 +20,17 @@ export interface BootstrapView {
 }
 
 /**
+ * CloudflaredDetectView reports connector binary detection.
+ */
+export interface CloudflaredDetectView {
+    "installed": boolean;
+    "path": string;
+    "version": string;
+    "supported": boolean;
+    "message": string;
+}
+
+/**
  * ConnectRequestView is pushed to the UI when another biebie.net application
  * asks for a connection to be brought up. It names the profile and nothing
  * else: the account is still the user's to choose.
@@ -125,6 +136,29 @@ export interface ImportResultView {
 }
 
 /**
+ * IngressValidateInput identifies which cloudflared config to validate. An
+ * explicit TunnelConfigPath wins; otherwise Name/TunnelID drive auto-detection.
+ */
+export interface IngressValidateInput {
+    "name": string;
+    "tunnelId": string;
+    "tunnelConfigPath": string;
+    "cloudflaredPath": string;
+    "publicUrl": string;
+}
+
+/**
+ * IngressValidationView is the outcome of `cloudflared tunnel ingress validate`.
+ */
+export interface IngressValidationView {
+    "configPath": string;
+    "valid": boolean;
+    "output": string;
+    "ruleUrl": string;
+    "ruleOutput": string;
+}
+
+/**
  * OpenKubeInput names the cluster Tobiro should hand to Biebie Kube.
  * 
  * Nothing here is a credential. Cluster identity must be supplied explicitly —
@@ -163,6 +197,200 @@ export interface OpenKubeResultView {
      * Launched is true when Biebie Kube was opened through the desktop handler.
      */
     "launched"?: boolean;
+}
+
+/**
+ * PublicEndpointVerifyView is the result of an explicit public probe.
+ */
+export interface PublicEndpointVerifyView {
+    "state": domain$0.PublicVerification;
+    "detail": string;
+}
+
+/**
+ * PublicationConsentInput records explicit user acknowledgement before start.
+ */
+export interface PublicationConsentInput {
+    "serviceId": string;
+    "acknowledgePublication": boolean;
+    "acknowledgeTunnelRoutes": boolean;
+}
+
+/**
+ * PublishSetupInput carries the dialog values that prefill the setup script.
+ */
+export interface PublishSetupInput {
+    /**
+     * Platform is "darwin", "linux" or "windows". Empty means this device.
+     */
+    "platform": string;
+    "name": string;
+    "hostname": string;
+    "origin": string;
+    "path": string;
+}
+
+/**
+ * PublishSetupScriptView is a ready-to-run tunnel setup script.
+ */
+export interface PublishSetupScriptView {
+    "platform": string;
+    "devicePlatform": string;
+    "shell": string;
+    "fileName": string;
+    "script": string;
+
+    /**
+     * PasteCommand writes the script to a temp file and runs it with the
+     * prefilled arguments; it is safe to paste into a terminal as-is.
+     */
+    "pasteCommand": string;
+
+    /**
+     * RunCommand runs a saved copy of the script.
+     */
+    "runCommand": string;
+}
+
+/**
+ * PublishedServiceDetailView combines profile and runtime for a detail screen.
+ */
+export interface PublishedServiceDetailView {
+    "service": PublishedServiceView;
+    "runtime": PublishedServiceRuntimeView;
+}
+
+/**
+ * PublishedServiceInputView is the create/edit form (no secrets on read).
+ */
+export interface PublishedServiceInputView {
+    "name": string;
+    "provider": domain$0.PublishProvider;
+    "tunnelId": string;
+    "tunnelName": string;
+    "authMode": domain$0.TunnelAuthMode;
+    "originHost": string;
+    "originPort": number;
+    "originPath": string;
+    "publicHostname": string;
+    "publicPath": string;
+    "cloudflaredPath": string;
+    "tunnelConfigPath": string;
+    "metricsListen": string;
+    "autoReconnect": boolean;
+    "startAtLaunch": boolean;
+    "notes": string;
+
+    /**
+     * TunnelToken is write-only. Empty on edit means keep the stored token unless
+     * FetchTunnelToken is true (Tobiro runs cloudflared tunnel token locally).
+     */
+    "tunnelToken": string;
+
+    /**
+     * FetchTunnelToken runs cloudflared tunnel token when TunnelToken is empty.
+     */
+    "fetchTunnelToken": boolean;
+}
+
+/**
+ * PublishedServiceRuntimeView is live health for one publication.
+ */
+export interface PublishedServiceRuntimeView {
+    "serviceId": string;
+    "process": domain$0.ProcessState;
+    "tunnel": domain$0.TunnelConnectivity;
+    "origin": domain$0.OriginAvailability;
+    "public": domain$0.PublicVerification;
+    "detail"?: string;
+    "error"?: string;
+    "startedAt"?: string | null;
+    "logTail": string[] | null;
+}
+
+/**
+ * PublishedServiceView is a persisted publication profile for the UI.
+ */
+export interface PublishedServiceView {
+    "id": string;
+    "name": string;
+    "provider": domain$0.PublishProvider;
+
+    /**
+     * TunnelID is the Cloudflare tunnel UUID (identity only — never a secret).
+     */
+    "tunnelId": string;
+
+    /**
+     * TunnelName is an optional display name from the user's Cloudflare account.
+     */
+    "tunnelName"?: string;
+    "authMode": domain$0.TunnelAuthMode;
+
+    /**
+     * SecretRef points at the tunnel token in the OS credential store.
+     * The token itself is never written to application data.
+     */
+    "secretRef": string;
+    "originHost": string;
+    "originPort": number;
+    "originPath"?: string;
+    "publicHostname": string;
+    "publicPath"?: string;
+
+    /**
+     * CloudflaredPath optionally pins the cloudflared binary. Empty means detect.
+     */
+    "cloudflaredPath"?: string;
+
+    /**
+     * TunnelConfigPath optionally pins the cloudflared ingress YAML passed via
+     * --config. Empty means auto-detect ~/.cloudflared/tobiro-<name|uuid>.yaml.
+     */
+    "tunnelConfigPath"?: string;
+
+    /**
+     * MetricsListen is the loopback address passed to cloudflared --metrics.
+     * It is used for connector readiness observations.
+     */
+    "metricsListen": string;
+    "autoReconnect"?: boolean;
+    "startAtLaunch"?: boolean;
+
+    /**
+     * ConfigRevision increments when security-sensitive fields change; consent is
+     * bound to this revision via ConsentConfigRevision.
+     */
+    "configRevision": number;
+
+    /**
+     * ConsentConfigRevision is the profile revision the user last acknowledged.
+     */
+    "consentConfigRevision"?: number;
+
+    /**
+     * PublicationAcknowledgedAt records explicit consent before exposing a service.
+     */
+    "publicationAcknowledgedAt"?: string | null;
+
+    /**
+     * TunnelRoutesAcknowledgedAt records that the user knows an imported tunnel
+     * may expose additional dashboard routes Tobiro does not inspect.
+     */
+    "tunnelRoutesAcknowledgedAt"?: string | null;
+    "notes"?: string;
+    "createdAt": string;
+    "updatedAt": string;
+    "hasTunnelToken": boolean;
+    "originUrl": string;
+    "publicUrl": string;
+    "consentCurrent": boolean;
+
+    /**
+     * EffectiveConfigPath is the --config file cloudflared will use on start
+     * (explicit or auto-detected); empty means --url mode without a config.
+     */
+    "effectiveConfigPath": string;
 }
 
 /**

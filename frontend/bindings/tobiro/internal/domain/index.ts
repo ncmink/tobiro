@@ -5,6 +5,12 @@ export {
     AccessKind,
     AuthMethod,
     ConnectionState,
+    OriginAvailability,
+    ProcessState,
+    PublicVerification,
+    PublishProvider,
+    TunnelAuthMode,
+    TunnelConnectivity,
     VPNProvider
 } from "./models.js";
 

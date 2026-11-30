@@ -244,6 +244,21 @@ export interface NetworkDiagnosis {
 }
 
 /**
+ * OriginAvailability is whether the configured loopback origin answers probes.
+ */
+export enum OriginAvailability {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    OriginUnknown = "unknown",
+    OriginChecking = "checking",
+    OriginAvailable = "available",
+    OriginUnavailable = "unavailable",
+};
+
+/**
  * PortForward lends one local port to an address reachable from the SSH server.
  * 
  * It is the `-L localPort:remoteHost:remotePort` of an ssh command line, with
@@ -266,6 +281,22 @@ export interface PortForward {
     "lastError"?: string;
     "remoteOk"?: boolean | null;
 }
+
+/**
+ * ProcessState tracks the owned cloudflared child.
+ */
+export enum ProcessState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ProcessStopped = "stopped",
+    ProcessStarting = "starting",
+    ProcessRunning = "running",
+    ProcessStopping = "stopping",
+    ProcessFailed = "failed",
+};
 
 /**
  * ProfileInput carries user-supplied profile fields from the Add/Edit form.
@@ -336,6 +367,36 @@ export interface ProviderStatusView {
 }
 
 /**
+ * PublicVerification reports optional HTTPS checks to the public hostname.
+ * 
+ * Tobiro does not validate remotely-managed dashboard routes; reachability of
+ * the hostname/path the user entered may still be unverified.
+ */
+export enum PublicVerification {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    PublicUnknown = "unknown",
+    PublicUnverified = "unverified",
+    PublicReachable = "reachable",
+    PublicUnreachable = "unreachable",
+};
+
+/**
+ * PublishProvider identifies which tunnel connector Tobiro runs locally.
+ */
+export enum PublishProvider {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    PublishProviderCloudflare = "cloudflare",
+};
+
+/**
  * SSHCommand is what an `ssh` command line means in this application's terms.
  * 
  * The private key path is separate from the profile because it belongs to an
@@ -401,6 +462,39 @@ export interface Tag {
     "key": string;
     "value": string;
 }
+
+/**
+ * TunnelAuthMode describes how the user connected a Named Tunnel to Tobiro.
+ */
+export enum TunnelAuthMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * TunnelAuthRemotelyManagedToken is a connector token from the Cloudflare
+     * Dashboard (remotely-managed ingress). Tobiro stores it in the OS secret
+     * store and passes it to cloudflared through a permissioned token file only.
+     */
+    TunnelAuthRemotelyManagedToken = "remotely_managed_token",
+};
+
+/**
+ * TunnelConnectivity is edge connector health (not inferred from process alone).
+ */
+export enum TunnelConnectivity {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    TunnelUnknown = "unknown",
+    TunnelConnecting = "connecting",
+    TunnelConnected = "connected",
+    TunnelDisconnected = "disconnected",
+    TunnelFailed = "failed",
+};
 
 /**
  * TunnelInput carries the whole SSH half of a connection: the server it dials

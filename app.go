@@ -16,6 +16,7 @@ import (
 	"tobiro/internal/logging"
 	"tobiro/internal/peer"
 	"tobiro/internal/profile"
+	"tobiro/internal/publish"
 	"tobiro/internal/security"
 	"tobiro/internal/session"
 	"tobiro/internal/sshtunnel"
@@ -52,7 +53,8 @@ type App struct {
 	access   *access.Router
 	vpn      *vpn.Manager
 	tunnels  *sshtunnel.Manager
-	registry *vpn.Registry
+	registry   *vpn.Registry
+	publisher  *publish.Manager
 
 	secrets security.SecureCredentialStore
 	store   *store.Store
@@ -83,6 +85,7 @@ func NewApp(
 	vpnManager *vpn.Manager,
 	tunnels *sshtunnel.Manager,
 	registry *vpn.Registry,
+	publisher *publish.Manager,
 	secrets security.SecureCredentialStore,
 	dataStore *store.Store,
 	log *logging.Logger,
@@ -96,6 +99,7 @@ func NewApp(
 		vpn:         vpnManager,
 		tunnels:     tunnels,
 		registry:    registry,
+		publisher:   publisher,
 		secrets:     secrets,
 		store:       dataStore,
 		log:         log,
@@ -106,6 +110,9 @@ func NewApp(
 // ServiceStartup runs once Wails has started the application.
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
+	if a.publisher != nil {
+		a.publisher.BindAppContext(ctx)
+	}
 	a.log.Info("Tobiro %s started", appVersion)
 
 	available, detail := a.secrets.Available()
@@ -125,6 +132,7 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 
 	// One sweep covers VPN profiles and SSH tunnels alike.
 	a.access.StartWatching(ctx, statusWatchInterval)
+	a.startPublishedAtLaunch()
 	a.startFillHotkey()
 	return nil
 }

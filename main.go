@@ -17,6 +17,7 @@ import (
 	"tobiro/internal/credential"
 	"tobiro/internal/logging"
 	"tobiro/internal/profile"
+	"tobiro/internal/publish"
 	"tobiro/internal/security"
 	"tobiro/internal/security/keychain"
 	"tobiro/internal/session"
@@ -179,7 +180,13 @@ func buildApp() (*App, error) {
 
 	router := access.NewRouter(profiles, sessions, credentials, vpnManager, tunnels)
 
-	return NewApp(profiles, credentials, sessions, router, vpnManager, tunnels, registry, secrets, dataStore, logger, bridge), nil
+	publishedProfiles := publish.NewProfileService(dataStore)
+	publisher := publish.NewManager(publishedProfiles, secrets, logger)
+	if err := publisher.Recover(); err != nil {
+		return nil, fmt.Errorf("recover publication state: %w", err)
+	}
+
+	return NewApp(profiles, credentials, sessions, router, vpnManager, tunnels, registry, publisher, secrets, dataStore, logger, bridge), nil
 }
 
 func resolveSecretStore(logger *logging.Logger) security.SecureCredentialStore {

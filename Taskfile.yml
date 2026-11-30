@@ -4,7 +4,9 @@ vars:
   APP_NAME: "Tobiro"
   BIN_DIR: "bin"
   PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "npm"}}'
-  VITE_PORT: '{{.WAILS_VITE_PORT | default 5173}}'
+  # Pinned rather than read from WAILS_VITE_PORT: a bare `wails3 dev` exports
+  # its own default (9245), which is biebie-kube's port.
+  VITE_PORT: '9246'
   # Target OS for build/package/run. Defaults to the host OS, and is overridden
   # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation. The
   # tasks below dispatch to the matching platform Taskfile via this variable.

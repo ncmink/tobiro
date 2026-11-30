@@ -598,15 +598,16 @@ BIEBIE_TEST_MACOS_VPN="VPN CAT" BIEBIE_TEST_MACOS_VPN_DISCONNECT=1 \
 
 ## Scope
 
-**Phase 1 (this release)** — dashboard, connection CRUD, connection groups with
-hidden-by-default, provider selection,
-host/port config, multiple credentials per connection with UUID identity, secure
-password storage, default and last-used credential, provider detection,
-connect/disconnect/status abstraction, connection state machine, safe logging,
-native client fallback, Ivanti Network Doctor on macOS (read-only: recovery
-file + routing table, “This customer takes over all traffic”).
+**Implemented** — dashboard, connection CRUD, connection groups with
+hidden-by-default, provider selection, host/port config, multiple credentials per
+connection with UUID identity, secure password storage, default and last-used
+credential, provider detection, connect/disconnect/status abstraction, connection
+state machine, safe logging, native client fallback, Ivanti Network Doctor on
+macOS (read-only), **SSH tunnels** (OpenSSH-backed), **Published Services**
+(Cloudflare Named Tunnel / `cloudflared` connector with desktop UI).
 
-**Not yet implemented** — VM isolation, SSH tunnels, Kubernetes,
-cloud accounts, database connections, browser proxy. Profiles, credentials,
-sessions, providers and target resources are kept as separate domain concepts so
-these can be added as peers of VPN rather than bolted onto it.
+**Planned / not in Tobiro yet** — Biebie Kube Kubernetes intelligence and MCP
+authorization (`biebie-protocol`), VM isolation, generic cloud/database/browser
+proxy workspaces beyond SSH and publication. Profiles, credentials, sessions, and
+target resources stay as separate domain concepts so new access types remain peers
+of VPN rather than bolted onto it.

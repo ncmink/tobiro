@@ -1,0 +1,93 @@
+package publish
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"tobiro/internal/domain"
+	"tobiro/internal/publish/cloudflare"
+)
+
+// observeOrigin probes the configured loopback origin.
+func observeOrigin(ctx context.Context, profile domain.PublishedServiceProfile) (domain.OriginAvailability, string) {
+	url := profile.OriginURL()
+	res, err := getProbe(ctx, loopbackProbeClient, url, probeBodyLimit)
+	if err != nil {
+		return domain.OriginUnavailable, "origin did not answer"
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, probeBodyLimit))
+	switch {
+	case res.StatusCode >= 200 && res.StatusCode < 500:
+		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+			return domain.OriginAvailable, fmt.Sprintf("origin answered HTTP %d (authorization not verified)", res.StatusCode)
+		}
+		return domain.OriginAvailable, fmt.Sprintf("origin HTTP %d", res.StatusCode)
+	default:
+		return domain.OriginUnavailable, fmt.Sprintf("origin HTTP %d", res.StatusCode)
+	}
+}
+
+// VerifyPublicEndpoint runs an explicit public HTTPS probe (no credentials).
+func VerifyPublicEndpoint(ctx context.Context, profile domain.PublishedServiceProfile) (domain.PublicVerification, string) {
+	return observePublic(ctx, profile)
+}
+
+// observePublic optionally probes the public HTTPS endpoint.
+func observePublic(ctx context.Context, profile domain.PublishedServiceProfile) (domain.PublicVerification, string) {
+	raw := profile.PublicURL()
+	if raw == "" {
+		return domain.PublicUnverified, "no public URL configured"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return domain.PublicUnknown, err.Error()
+	}
+	req.Header.Del("Authorization")
+	res, err := publicProbeClient.Do(req)
+	if err != nil {
+		return domain.PublicUnreachable, "public endpoint did not answer"
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, publicProbeLimit))
+	detail := fmt.Sprintf("public HTTP %d", res.StatusCode)
+	if res.StatusCode == http.StatusUnauthorized {
+		detail += " (MCP authorization not verified)"
+	}
+	if res.StatusCode > 0 {
+		return domain.PublicReachable, detail
+	}
+	return domain.PublicUnreachable, detail
+}
+
+// observeTunnel combines metrics readiness and recent log observations.
+func observeTunnel(ctx context.Context, metricsListen string, logs *logBuffer) (domain.TunnelConnectivity, string) {
+	if metricsListen != "" {
+		if err := assertMetricsLoopback(metricsListen); err != nil {
+			return domain.TunnelUnknown, err.Error()
+		}
+		ready, detail, err := cloudflare.MetricsReady(ctx, metricsListen)
+		if err == nil && ready {
+			return domain.TunnelConnected, detail
+		}
+		if err == nil && !ready {
+			return domain.TunnelConnecting, detail
+		}
+		if err != nil {
+			if dialErr := cloudflare.DialMetricsTCP(ctx, metricsListen); dialErr == nil {
+				return domain.TunnelConnecting, "metrics port open, awaiting readiness"
+			}
+		}
+	}
+	for _, line := range logs.snapshot() {
+		if connected, detail := cloudflare.ObserveLogLine(line); connected {
+			if strings.Contains(detail, "registered") {
+				return domain.TunnelConnecting, "log: " + detail
+			}
+		}
+	}
+	return domain.TunnelUnknown, ""
+}

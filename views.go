@@ -112,11 +112,11 @@ type OpenKubeResultView struct {
 // NativeFillPendingView is pushed after vendor login fields are detected and
 // before Tobiro types into them.
 type NativeFillPendingView struct {
-	RequestID       string `json:"requestId"`
-	ProfileID       string `json:"profileId"`
-	ConnectionName  string `json:"connectionName"`
-	HasPassword     bool   `json:"hasPassword"`
-	CountdownSeconds int   `json:"countdownSeconds"`
+	RequestID        string `json:"requestId"`
+	ProfileID        string `json:"profileId"`
+	ConnectionName   string `json:"connectionName"`
+	HasPassword      bool   `json:"hasPassword"`
+	CountdownSeconds int    `json:"countdownSeconds"`
 }
 
 // FillLoginResultView is pushed after ⌘I fill succeeds or fails.
@@ -160,10 +160,10 @@ type FillShortcutView struct {
 
 // FillPermissionsView reports macOS privacy settings for fill login.
 type FillPermissionsView struct {
-	Supported              bool   `json:"supported"`
-	AccessibilityGranted   bool   `json:"accessibilityGranted"`
-	AutomationHint         string `json:"automationHint"`
-	InputMonitoringHint    string `json:"inputMonitoringHint"`
+	Supported            bool   `json:"supported"`
+	AccessibilityGranted bool   `json:"accessibilityGranted"`
+	AutomationHint       string `json:"automationHint"`
+	InputMonitoringHint  string `json:"inputMonitoringHint"`
 }
 
 // OTPRequestView is pushed to the UI when authentication pauses for a code.
@@ -208,6 +208,82 @@ type ImportResultView struct {
 	Skipped     []string `json:"skipped"`
 	Warnings    []string `json:"warnings"`
 	Cancelled   bool     `json:"cancelled"`
+}
+
+// PublishedServiceView is a persisted publication profile for the UI.
+type PublishedServiceView struct {
+	domain.PublishedServiceProfile
+
+	HasTunnelToken bool   `json:"hasTunnelToken"`
+	OriginURL      string `json:"originUrl"`
+	PublicURL      string `json:"publicUrl"`
+	ConsentCurrent bool   `json:"consentCurrent"`
+	// EffectiveConfigPath is the --config file cloudflared will use on start
+	// (explicit or auto-detected); empty means --url mode without a config.
+	EffectiveConfigPath string `json:"effectiveConfigPath"`
+}
+
+// IngressValidateInput identifies which cloudflared config to validate. An
+// explicit TunnelConfigPath wins; otherwise Name/TunnelID drive auto-detection.
+type IngressValidateInput struct {
+	Name             string `json:"name"`
+	TunnelID         string `json:"tunnelId"`
+	TunnelConfigPath string `json:"tunnelConfigPath"`
+	CloudflaredPath  string `json:"cloudflaredPath"`
+	PublicURL        string `json:"publicUrl"`
+}
+
+// IngressValidationView is the outcome of `cloudflared tunnel ingress validate`.
+type IngressValidationView struct {
+	ConfigPath string `json:"configPath"`
+	Valid      bool   `json:"valid"`
+	Output     string `json:"output"`
+	RuleURL    string `json:"ruleUrl"`
+	RuleOutput string `json:"ruleOutput"`
+}
+
+// PublishedServiceRuntimeView is live health for one publication.
+type PublishedServiceRuntimeView struct {
+	domain.PublicationRuntime
+	LogTail []string `json:"logTail"`
+}
+
+// PublishedServiceDetailView combines profile and runtime for a detail screen.
+type PublishedServiceDetailView struct {
+	Service PublishedServiceView        `json:"service"`
+	Runtime PublishedServiceRuntimeView `json:"runtime"`
+}
+
+// PublishedServiceInputView is the create/edit form (no secrets on read).
+type PublishedServiceInputView struct {
+	domain.PublishedServiceInput
+	// TunnelToken is write-only. Empty on edit means keep the stored token unless
+	// FetchTunnelToken is true (Tobiro runs cloudflared tunnel token locally).
+	TunnelToken string `json:"tunnelToken"`
+	// FetchTunnelToken runs cloudflared tunnel token when TunnelToken is empty.
+	FetchTunnelToken bool `json:"fetchTunnelToken"`
+}
+
+// PublicationConsentInput records explicit user acknowledgement before start.
+type PublicationConsentInput struct {
+	ServiceID               string `json:"serviceId"`
+	AcknowledgePublication  bool   `json:"acknowledgePublication"`
+	AcknowledgeTunnelRoutes bool   `json:"acknowledgeTunnelRoutes"`
+}
+
+// CloudflaredDetectView reports connector binary detection.
+type CloudflaredDetectView struct {
+	Installed bool   `json:"installed"`
+	Path      string `json:"path"`
+	Version   string `json:"version"`
+	Supported bool   `json:"supported"`
+	Message   string `json:"message"`
+}
+
+// PublicEndpointVerifyView is the result of an explicit public probe.
+type PublicEndpointVerifyView struct {
+	State  domain.PublicVerification `json:"state"`
+	Detail string                    `json:"detail"`
 }
 
 // SSHConfigHostView is one Host block from the user's OpenSSH config file.
