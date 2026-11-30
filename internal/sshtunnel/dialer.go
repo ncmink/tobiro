@@ -98,6 +98,34 @@ func authMethods(credential domain.Credential) ([]ssh.AuthMethod, error) {
 	}
 }
 
+// authMismatchHint explains "no supported methods remain": the server listed
+// the methods it accepts and none of them is the one this account uses, so
+// the account never got to try. allowed comes from ClientAuthContext.
+func authMismatchHint(user string, allowed []string, err error) string {
+	if err == nil || !strings.Contains(err.Error(), "no supported methods remain") || len(allowed) == 0 {
+		return ""
+	}
+	has := func(m string) bool {
+		for _, a := range allowed {
+			if a == m {
+				return true
+			}
+		}
+		return false
+	}
+	list := strings.Join(allowed, ", ")
+	switch {
+	case !has("publickey") && (has("password") || has("keyboard-interactive")):
+		return fmt.Sprintf("the server does not accept SSH keys for %q (it only allows: %s). "+
+			"Switch this account to Password, or have the server admin add your public key and enable PubkeyAuthentication", user, list)
+	case has("publickey") && !has("password") && !has("keyboard-interactive"):
+		return fmt.Sprintf("the server does not accept passwords for %q (it only allows: %s). "+
+			"Use an SSH key or ssh-agent account instead", user, list)
+	default:
+		return fmt.Sprintf("the server only allows %s for %q, which this account does not use", list, user)
+	}
+}
+
 // agentSigners reads the keys the running ssh-agent holds.
 //
 // The signers are resolved now rather than through ssh.PublicKeysCallback so an
