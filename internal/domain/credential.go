@@ -26,6 +26,13 @@ const (
 	// one — in the OS credential store like any other secret.
 	AuthSSHKey AuthMethod = "ssh_key"
 
+	// AuthSSHKeyPassword is for servers configured with
+	// `AuthenticationMethods publickey,password`: the key is accepted first
+	// and the server then still asks for a login password. Both are needed,
+	// in that order. The key passphrase (if any) lives in SecretRef and the
+	// login password in LoginPasswordRef.
+	AuthSSHKeyPassword AuthMethod = "ssh_key_password"
+
 	// AuthSSHAgent delegates to the running ssh-agent, so Tobiro never
 	// sees key material at all. It is the method to prefer where it works.
 	AuthSSHAgent AuthMethod = "ssh_agent"
@@ -76,6 +83,9 @@ func SupportedAuthMethods() []AuthMethodInfo {
 		{ID: AuthSSHKey, DisplayName: "SSH private key", NeedsSecret: false, Implemented: true,
 			Kinds:        sshOnly,
 			Descriptions: "A private key file on this machine. Its passphrase, if it has one, goes to the OS credential store."},
+		{ID: AuthSSHKeyPassword, DisplayName: "SSH key + password", NeedsSecret: false, Implemented: true,
+			Kinds:        sshOnly,
+			Descriptions: "For servers that require a key and then a password (AuthenticationMethods publickey,password). Both are stored in the OS credential store."},
 		{ID: AuthCertificate, DisplayName: "Certificate", NeedsSecret: false, Implemented: false,
 			Kinds:        vpnOnly,
 			Descriptions: "Client certificate authentication."},
@@ -127,23 +137,35 @@ type Credential struct {
 	// (json:"-"), never returned to the frontend, and String() masks it so an
 	// accidental %v or %+v cannot leak it into a log line.
 	Secret string `json:"-"`
+
+	// LoginPassword is the server login password for AuthSSHKeyPassword. Like
+	// Secret it is memory-only: never persisted, never sent to the frontend.
+	LoginPassword string `json:"-"`
+}
+
+// LoginPasswordRef addresses the login password of an AuthSSHKeyPassword
+// credential in the OS credential store, next to the key passphrase.
+func (c Credential) LoginPasswordRef(profileID string) string {
+	return fmt.Sprintf("tobiro/%s/%s.pw", profileID, c.ID)
 }
 
 // CredentialView is the shape the frontend is allowed to see. It deliberately
 // has no secret field at all, so a password cannot leak through the bindings
 // even by accident.
 type CredentialView struct {
-	ID             string     `json:"id"`
-	ProfileID      string     `json:"profileId"`
-	Label          string     `json:"label"`
-	Username       string     `json:"username"`
-	SecretRef      string     `json:"secretRef"`
-	AuthMethod     AuthMethod `json:"authMethod"`
-	IsDefault      bool       `json:"isDefault"`
-	HasPassword    bool       `json:"hasPassword"`
-	PrivateKeyPath string     `json:"privateKeyPath,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
+	ID          string     `json:"id"`
+	ProfileID   string     `json:"profileId"`
+	Label       string     `json:"label"`
+	Username    string     `json:"username"`
+	SecretRef   string     `json:"secretRef"`
+	AuthMethod  AuthMethod `json:"authMethod"`
+	IsDefault   bool       `json:"isDefault"`
+	HasPassword bool       `json:"hasPassword"`
+	// HasLoginPassword reports the second secret of an SSH key + password account.
+	HasLoginPassword bool      `json:"hasLoginPassword"`
+	PrivateKeyPath   string    `json:"privateKeyPath,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 // View converts to the frontend-safe representation.
@@ -212,6 +234,10 @@ type CredentialInput struct {
 	// Password is transient. On update, an empty value means "keep the
 	// existing stored secret".
 	Password string `json:"password"`
+
+	// LoginPassword is the server password for AuthSSHKeyPassword (Password is
+	// then the key passphrase). Transient; empty on update keeps what is stored.
+	LoginPassword string `json:"loginPassword"`
 }
 
 // Validate checks user-supplied credential fields.
@@ -228,7 +254,7 @@ func (in CredentialInput) Validate() error {
 	if err := ValidatePrivateKeyPath(in.PrivateKeyPath); err != nil {
 		return err
 	}
-	if in.AuthMethod == AuthSSHKey && strings.TrimSpace(in.PrivateKeyPath) == "" {
+	if (in.AuthMethod == AuthSSHKey || in.AuthMethod == AuthSSHKeyPassword) && strings.TrimSpace(in.PrivateKeyPath) == "" {
 		return errors.New("a private key file is required for this authentication method")
 	}
 	if in.AuthMethod == "" {

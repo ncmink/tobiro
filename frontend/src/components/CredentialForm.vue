@@ -30,6 +30,7 @@ const form = reactive({
   isDefault: props.credential?.isDefault ?? false,
   privateKeyPath: props.credential?.privateKeyPath ?? '',
   password: '',
+  loginPassword: '',
 })
 
 // A private key means nothing to a VPN gateway and an OTP means nothing to an
@@ -40,7 +41,9 @@ const available = computed(() =>
 )
 const selected = computed(() => available.value.find((m) => m.id === form.authMethod))
 const needsSecret = computed(() => selected.value?.needsSecret ?? true)
-const needsKeyFile = computed(() => form.authMethod === 'ssh_key')
+const needsKeyFile = computed(() => form.authMethod === 'ssh_key' || form.authMethod === 'ssh_key_password')
+/** Servers with `AuthenticationMethods publickey,password` need the key and a password. */
+const needsLoginPassword = computed(() => form.authMethod === 'ssh_key_password')
 
 /** A key passphrase is optional; a gateway password is not. */
 const offersPassphrase = computed(() => needsKeyFile.value)
@@ -58,6 +61,10 @@ async function submit() {
     error.value = 'Enter the path to the private key file.'
     return
   }
+  if (needsLoginPassword.value && form.loginPassword === '' && !props.credential?.hasLoginPassword) {
+    error.value = 'Enter the server login password — this server asks for it after the key.'
+    return
+  }
   if (!editing.value && needsSecret.value && form.password === '') {
     error.value = 'Enter the password, or it will not be saved to the keychain.'
     return
@@ -73,6 +80,7 @@ async function submit() {
     isDefault: form.isDefault,
     privateKeyPath: needsKeyFile.value ? form.privateKeyPath.trim() : '',
     password: form.password,
+    loginPassword: needsLoginPassword.value ? form.loginPassword : '',
   } as domain.CredentialInput)
 }
 
@@ -170,6 +178,21 @@ defineExpose({
           v-model="form.password"
           type="password"
           :placeholder="editing ? 'Leave blank to keep what is saved' : '••••••••••'"
+          autocomplete="new-password"
+          class="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
+        />
+      </div>
+
+      <div v-if="needsLoginPassword">
+        <label class="mb-1.5 block text-sm font-medium text-ink" for="cred-login-password">
+          Server login password
+          <span class="font-normal text-ink-faint">(asked after the key is accepted)</span>
+        </label>
+        <input
+          id="cred-login-password"
+          v-model="form.loginPassword"
+          type="password"
+          :placeholder="credential?.hasLoginPassword ? 'Leave blank to keep what is saved' : '••••••••••'"
           autocomplete="new-password"
           class="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
         />

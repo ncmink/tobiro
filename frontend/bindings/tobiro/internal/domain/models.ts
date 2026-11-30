@@ -47,6 +47,15 @@ export enum AuthMethod {
     AuthSSHKey = "ssh_key",
 
     /**
+     * AuthSSHKeyPassword is for servers configured with
+     * `AuthenticationMethods publickey,password`: the key is accepted first
+     * and the server then still asks for a login password. Both are needed,
+     * in that order. The key passphrase (if any) lives in SecretRef and the
+     * login password in LoginPasswordRef.
+     */
+    AuthSSHKeyPassword = "ssh_key_password",
+
+    /**
      * AuthSSHAgent delegates to the running ssh-agent, so Tobiro never
      * sees key material at all. It is the method to prefer where it works.
      */
@@ -195,6 +204,12 @@ export interface CredentialInput {
      * existing stored secret".
      */
     "password": string;
+
+    /**
+     * LoginPassword is the server password for AuthSSHKeyPassword (Password is
+     * then the key passphrase). Transient; empty on update keeps what is stored.
+     */
+    "loginPassword": string;
 }
 
 /**
@@ -211,6 +226,11 @@ export interface CredentialView {
     "authMethod": AuthMethod;
     "isDefault": boolean;
     "hasPassword": boolean;
+
+    /**
+     * HasLoginPassword reports the second secret of an SSH key + password account.
+     */
+    "hasLoginPassword": boolean;
     "privateKeyPath"?: string;
     "createdAt": string;
     "updatedAt": string;

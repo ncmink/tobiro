@@ -122,6 +122,8 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 	// of this call, so no error text built from it can reach the activity log.
 	release := m.log.Protect(credential.Secret)
 	defer release()
+	releaseLogin := m.log.Protect(credential.LoginPassword)
+	defer releaseLogin()
 
 	m.log.Info("Opening SSH tunnel profile=%s endpoint=%s credential=%s",
 		profile.Name, profile.EndpointDisplay(), defaultString(credential.ID, "ssh-agent"))

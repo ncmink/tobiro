@@ -657,7 +657,7 @@ onUnmounted(() => {
                 <span aria-hidden="true">&middot;</span>
               </template>
               <span :class="credential.authMethod !== 'password' || credential.hasPassword ? 'text-ok' : 'text-warn'">
-                {{ credential.authMethod === 'password' ? (credential.hasPassword ? 'Password saved in Keychain' : 'No password saved') : credential.authMethod === 'ssh_key' ? (credential.hasPassword ? 'SSH key · passphrase saved in Keychain' : 'SSH key') : credential.authMethod }}
+                {{ credential.authMethod === 'password' ? (credential.hasPassword ? 'Password saved in Keychain' : 'No password saved') : credential.authMethod === 'ssh_key' ? (credential.hasPassword ? 'SSH key · passphrase saved in Keychain' : 'SSH key') : credential.authMethod === 'ssh_key_password' ? (credential.hasLoginPassword ? 'SSH key + password saved in Keychain' : 'SSH key + password · password missing') : credential.authMethod }}
               </span>
             </p>
             <p v-if="credential.hasPassword" class="mt-1.5">

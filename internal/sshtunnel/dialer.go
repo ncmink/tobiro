@@ -67,6 +67,31 @@ func authMethods(credential domain.Credential) ([]ssh.AuthMethod, error) {
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 
+	case domain.AuthSSHKeyPassword:
+		// `AuthenticationMethods publickey,password`: the key is accepted as a
+		// partial success and the server then asks for the password. x/crypto
+		// walks the list in order and only picks a method the server currently
+		// allows, so listing both is exactly one attempt of each.
+		signer, err := loadPrivateKey(credential)
+		if err != nil {
+			return nil, err
+		}
+		if credential.LoginPassword == "" {
+			return nil, fmt.Errorf("no login password saved for %q", credential.DisplayName())
+		}
+		password := credential.LoginPassword
+		return []ssh.AuthMethod{
+			ssh.PublicKeys(signer),
+			ssh.Password(password),
+			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+				answers := make([]string, len(questions))
+				for i := range questions {
+					answers[i] = password
+				}
+				return answers, nil
+			}),
+		}, nil
+
 	case domain.AuthPassword:
 		if credential.Secret == "" {
 			return nil, fmt.Errorf("no password saved for %q", credential.DisplayName())
@@ -101,19 +126,31 @@ func authMethods(credential domain.Credential) ([]ssh.AuthMethod, error) {
 // authMismatchHint explains "no supported methods remain": the server listed
 // the methods it accepts and none of them is the one this account uses, so
 // the account never got to try. allowed comes from ClientAuthContext.
-func authMismatchHint(user string, allowed []string, err error) string {
-	if err == nil || !strings.Contains(err.Error(), "no supported methods remain") || len(allowed) == 0 {
+func authMismatchHint(user string, allowed, partial []string, err error) string {
+	if err == nil || !strings.Contains(err.Error(), "no supported methods remain") {
 		return ""
 	}
-	has := func(m string) bool {
-		for _, a := range allowed {
+	contains := func(list []string, m string) bool {
+		for _, a := range list {
 			if a == m {
 				return true
 			}
 		}
 		return false
 	}
+	has := func(m string) bool { return contains(allowed, m) }
 	list := strings.Join(allowed, ", ")
+
+	// A partial success means the first factor was accepted and the server
+	// wants another one — typically `AuthenticationMethods publickey,password`.
+	if contains(partial, "publickey") && (has("password") || has("keyboard-interactive")) {
+		return fmt.Sprintf("the server accepted the SSH key for %q but also requires a password (it then allows: %s). "+
+			"Edit the account, choose \"SSH key + password\" and save the login password; "+
+			"if it already is, the password was rejected", user, list)
+	}
+	if len(allowed) == 0 {
+		return ""
+	}
 	switch {
 	case !has("publickey") && (has("password") || has("keyboard-interactive")):
 		return fmt.Sprintf("the server does not accept SSH keys for %q (it only allows: %s). "+

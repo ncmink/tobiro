@@ -232,7 +232,7 @@ func (c Connection) ProfileInput() domain.ProfileInput {
 // the recipient, and the form shows what it landed on so they can change it.
 func (a Account) CredentialInput() domain.CredentialInput {
 	method := domain.AuthMethod(strings.TrimSpace(a.AuthMethod))
-	if method == domain.AuthSSHKey {
+	if method == domain.AuthSSHKey || method == domain.AuthSSHKeyPassword {
 		method = domain.AuthSSHAgent
 	}
 	return domain.CredentialInput{

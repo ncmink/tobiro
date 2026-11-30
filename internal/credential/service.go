@@ -37,9 +37,27 @@ func (s *Service) ListForProfile(profileID string) []domain.CredentialView {
 	creds := s.rawForProfile(profileID)
 	out := make([]domain.CredentialView, 0, len(creds))
 	for _, c := range creds {
-		out = append(out, c.View(s.hasStoredSecret(c)))
+		out = append(out, s.view(c))
 	}
 	return out
+}
+
+// view builds the frontend-safe shape, including whether each secret exists.
+func (s *Service) view(c domain.Credential) domain.CredentialView {
+	v := c.View(s.hasStoredSecret(c))
+	v.HasLoginPassword = c.AuthMethod == domain.AuthSSHKeyPassword && s.secrets.Has(c.LoginPasswordRef(c.ProfileID))
+	return v
+}
+
+// storeLoginPassword saves the server password of an SSH key + password account.
+func (s *Service) storeLoginPassword(c domain.Credential, password string) error {
+	if password == "" {
+		return nil
+	}
+	return s.secrets.Set(c.LoginPasswordRef(c.ProfileID), security.SecretWrite{
+		Value:   password,
+		Comment: s.keychainComment(c.ProfileID) + "\nSSH login password",
+	})
 }
 
 func (s *Service) rawForProfile(profileID string) []domain.Credential {
@@ -187,9 +205,17 @@ func (s *Service) Create(profileID string, in domain.CredentialInput) (domain.Cr
 		}
 		hasPassword = true
 	}
+	if cred.AuthMethod == domain.AuthSSHKeyPassword {
+		if err := s.storeLoginPassword(cred, in.LoginPassword); err != nil {
+			s.log.Error("Could not save login password for credential=%s: %v", cred.ID, err)
+			return s.view(cred), fmt.Errorf("credential saved, but storing the login password failed: %w", err)
+		}
+	}
 
 	s.log.Info("Added credential=%s label=%q to profile=%s", cred.ID, cred.Label, profileID)
-	return cred.View(hasPassword), nil
+	view := cred.View(hasPassword)
+	view.HasLoginPassword = cred.AuthMethod == domain.AuthSSHKeyPassword && in.LoginPassword != ""
+	return view, nil
 }
 
 // Update changes credential fields. An empty password keeps the stored secret.
@@ -238,13 +264,19 @@ func (s *Service) Update(id string, in domain.CredentialInput) (domain.Credentia
 		}
 		if err := s.secrets.Set(updated.SecretRef, write); err != nil {
 			s.log.Error("Could not update password for credential=%s: %v", id, err)
-			return updated.View(s.hasStoredSecret(updated)),
+			return s.view(updated),
 				fmt.Errorf("credential saved, but storing the password failed: %w", err)
+		}
+	}
+	if updated.AuthMethod == domain.AuthSSHKeyPassword {
+		if err := s.storeLoginPassword(updated, in.LoginPassword); err != nil {
+			s.log.Error("Could not update login password for credential=%s: %v", id, err)
+			return s.view(updated), fmt.Errorf("credential saved, but storing the login password failed: %w", err)
 		}
 	}
 
 	s.log.Info("Updated credential=%s label=%q", updated.ID, updated.Label)
-	return updated.View(s.hasStoredSecret(updated)), nil
+	return s.view(updated), nil
 }
 
 // Delete removes a credential and its stored secret.
@@ -292,6 +324,7 @@ func (s *Service) Delete(id string) error {
 			s.log.Warn("Removed credential=%s but stored password at %q could not be deleted: %v", id, ref, err)
 		}
 	}
+	_ = s.secrets.Delete(removed.LoginPasswordRef(removed.ProfileID))
 	s.log.Info("Deleted credential=%s from profile=%s", id, removed.ProfileID)
 	return nil
 }
@@ -321,6 +354,7 @@ func (s *Service) DeleteForProfile(profileID string) error {
 				s.log.Warn("Could not delete stored password for credential=%s at %q: %v", c.ID, ref, err)
 			}
 		}
+		_ = s.secrets.Delete(c.LoginPasswordRef(c.ProfileID))
 	}
 	return nil
 }
@@ -356,10 +390,19 @@ func (s *Service) Resolve(credentialID string) (domain.Credential, error) {
 		// not: most keys on a developer machine have none, and demanding one
 		// would refuse a credential that works. Attach it when it exists and
 		// let the key itself decide whether it was needed.
-		if cred.AuthMethod == domain.AuthSSHKey {
+		if cred.AuthMethod == domain.AuthSSHKey || cred.AuthMethod == domain.AuthSSHKeyPassword {
 			if secret, err := s.getStoredSecret(cred); err == nil {
 				cred.Secret = secret
 			}
+		}
+		if cred.AuthMethod == domain.AuthSSHKeyPassword {
+			pw, err := s.secrets.Get(cred.LoginPasswordRef(cred.ProfileID))
+			if err != nil || pw == "" {
+				return domain.Credential{}, fmt.Errorf(
+					"no login password saved for %q — edit the account and add the server password",
+					cred.DisplayName())
+			}
+			cred.LoginPassword = pw
 		}
 		return cred, nil
 	}

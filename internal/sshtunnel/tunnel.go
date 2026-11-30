@@ -142,9 +142,10 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 	defer guard.stop()
 
 	config := *t.config
-	var allowed []string
+	var allowed, partial []string
 	config.AuthCallback = func(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		allowed = c.AllowedMethods
+		partial = c.PartialSuccessMethods
 		return nil, nil
 	}
 
@@ -157,7 +158,7 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		if KindOf(err) != "" {
 			return nil, err
 		}
-		if hint := authMismatchHint(config.User, allowed, err); hint != "" {
+		if hint := authMismatchHint(config.User, allowed, partial, err); hint != "" {
 			return nil, fail(FailAuth, fmt.Errorf("authenticate to %s: %s", address, hint))
 		}
 		return nil, fail(FailAuth, fmt.Errorf("authenticate to %s: %w", address, err))
