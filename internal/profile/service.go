@@ -597,6 +597,34 @@ func (s *Service) SetTunnel(id string, in domain.TunnelInput) (domain.VPNProfile
 	return updated, nil
 }
 
+// SetTunnelRecoveryEnabled changes only the opt-in flag, independently of
+// endpoint edits or advanced settings in an open form.
+func (s *Service) SetTunnelRecoveryEnabled(id string, enabled bool) (domain.VPNProfile, error) {
+	var updated domain.VPNProfile
+	err := s.store.Update(func(d *store.Data) error {
+		for i := range d.Profiles {
+			p := &d.Profiles[i]
+			if p.ID != id {
+				continue
+			}
+			if !p.IsSSHTunnel() {
+				return fmt.Errorf("%q is not an SSH tunnel", p.Name)
+			}
+			settings := p.SSH.AutoRecovery
+			settings.Enabled = enabled
+			if err := settings.Validate(); err != nil {
+				return err
+			}
+			p.SSH.AutoRecovery = settings.Normalise()
+			p.UpdatedAt = time.Now()
+			updated = *p
+			return nil
+		}
+		return fmt.Errorf("profile %s: %w", id, domain.ErrNotFound)
+	})
+	return updated, err
+}
+
 func groupInUse(d *store.Data, group string) bool {
 	for _, p := range d.Profiles {
 		if p.Group == group {

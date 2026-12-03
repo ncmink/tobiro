@@ -14,6 +14,10 @@ export type ConnectionState =
   | 'connected'
   | 'disconnecting'
   | 'failed'
+  | 'degraded'
+  | 'recovering'
+  | 'recovery_waiting'
+  | 'recovery_blocked'
 
 interface StateStyle {
   label: string
@@ -30,6 +34,10 @@ const STATES: Record<ConnectionState, StateStyle> = {
   connected: { label: 'Connected', dot: 'bg-ok', text: 'text-ok', busy: false },
   disconnecting: { label: 'Disconnecting', dot: 'bg-warn animate-pulse', text: 'text-warn', busy: true },
   failed: { label: 'Failed', dot: 'bg-bad', text: 'text-bad', busy: false },
+  degraded: { label: 'Connection unstable', dot: 'bg-warn animate-pulse', text: 'text-warn', busy: true },
+  recovering: { label: 'Reconnecting', dot: 'bg-info animate-pulse', text: 'text-info', busy: true },
+  recovery_waiting: { label: 'Waiting for dependency', dot: 'bg-warn animate-pulse', text: 'text-warn', busy: true },
+  recovery_blocked: { label: 'Recovery paused', dot: 'bg-bad', text: 'text-bad', busy: false },
 }
 
 const FALLBACK: StateStyle = { label: 'Unknown', dot: 'bg-ink-faint', text: 'text-ink-muted', busy: false }
@@ -45,7 +53,11 @@ export function isActive(state: string | undefined): boolean {
     state === 'authenticating' ||
     state === 'waiting_for_otp' ||
     state === 'connected' ||
-    state === 'disconnecting'
+    state === 'disconnecting' ||
+    state === 'degraded' ||
+    state === 'recovering' ||
+    state === 'recovery_waiting' ||
+    state === 'recovery_blocked'
   )
 }
 

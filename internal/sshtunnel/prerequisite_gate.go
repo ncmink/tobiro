@@ -33,13 +33,8 @@ func (g *prerequisiteGate) evaluate() (block bool, detail string) {
 		sess, ok := g.sessions.Get(ref)
 		if !ok || sess.State != domain.StateConnected {
 			waiting = fmt.Sprintf("Waiting for %s", needed.Name)
-			if ref == g.profile.JumpHost {
-				return true, waiting
-			}
+			return true, waiting
 		}
-	}
-	if waiting != "" {
-		return false, waiting
 	}
 	return false, ""
 }

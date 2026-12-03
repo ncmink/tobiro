@@ -89,6 +89,17 @@ export interface AuthMethodInfo {
 }
 
 /**
+ * AutoRecoverySettings configures automatic transport repair for one SSH tunnel.
+ */
+export interface AutoRecoverySettings {
+    "enabled": boolean;
+    "keepaliveIntervalSeconds"?: number;
+    "maxMissedKeepalives"?: number;
+    "initialRetryDelaySeconds"?: number;
+    "maxRetryDelaySeconds"?: number;
+}
+
+/**
  * Capabilities declares what an adapter can actually do with the installed
  * client on THIS platform and version.
  * 
@@ -189,6 +200,10 @@ export enum ConnectionState {
     StateConnected = "connected",
     StateDisconnecting = "disconnecting",
     StateFailed = "failed",
+    StateDegraded = "degraded",
+    StateRecovering = "recovering",
+    StateRecoveryWaiting = "recovery_waiting",
+    StateRecoveryBlocked = "recovery_blocked",
 };
 
 /**
@@ -537,6 +552,7 @@ export interface SSHSettings {
     "user": string;
     "forwards": PortForward[] | null;
     "security"?: SSHSecuritySettings;
+    "autoRecovery"?: AutoRecoverySettings;
 }
 
 /**
@@ -562,6 +578,7 @@ export interface SessionView {
     "error": string;
     "detail": string;
     "sshSecurity"?: SSHConnectionSecurity | null;
+    "tunnelRecovery"?: TunnelRecoveryStatus | null;
     "durationSeconds": number;
 }
 
@@ -633,6 +650,18 @@ export interface TunnelInput {
     "host": string;
     "port": number;
     "ssh": SSHSettings;
+}
+
+/**
+ * TunnelRecoveryStatus is runtime-only recovery progress shown in the UI.
+ */
+export interface TunnelRecoveryStatus {
+    "attempt": number;
+    "nextRetryAt"?: string | null;
+    "lastDisconnect"?: string;
+    "lastRecoveryAt"?: string | null;
+    "dependencyDetail"?: string;
+    "blockedReason"?: string;
 }
 
 /**

@@ -14,10 +14,27 @@ import {
 } from '@/lib/sshSecurity'
 import { isSSHSession } from '@/lib/sshKind'
 import { errorMessage } from '@/lib/state'
+import { useConnectionsStore } from '@/stores/connections'
 
 const props = defineProps<{ connection: main.ConnectionView }>()
 
 const isSession = computed(() => isSSHSession(props.connection.profile.kind))
+const store = useConnectionsStore()
+const recoveryEnabled = computed(() => props.connection.profile.ssh?.autoRecovery?.enabled ?? false)
+const switching = ref(false)
+const switchError = ref('')
+async function toggleRecovery() {
+  if (switching.value || saving.value) return
+  switching.value = true
+  switchError.value = ''
+  try {
+    await store.setRecoveryEnabled(props.connection.profile.id, !recoveryEnabled.value)
+  } catch (err) {
+    switchError.value = errorMessage(err, 'Could not save auto recovery. Try again.')
+  } finally {
+    switching.value = false
+  }
+}
 
 const emit = defineEmits<{ save: [input: domain.TunnelInput] }>()
 
@@ -66,6 +83,10 @@ const form = reactive({
   forwards: rowsOf(props.connection) as ForwardRow[],
   securityPolicy: policyOf(props.connection),
   customKexText: customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms),
+  recoveryKeepalive: props.connection.profile.ssh?.autoRecovery?.keepaliveIntervalSeconds ?? 15,
+  recoveryMissed: props.connection.profile.ssh?.autoRecovery?.maxMissedKeepalives ?? 3,
+  recoveryInitial: props.connection.profile.ssh?.autoRecovery?.initialRetryDelaySeconds ?? 5,
+  recoveryMax: props.connection.profile.ssh?.autoRecovery?.maxRetryDelaySeconds ?? 60,
 })
 
 // A save elsewhere — an import, another window, the connection being reloaded —
@@ -82,6 +103,10 @@ watch(
     form.forwards = rowsOf(props.connection)
     form.securityPolicy = policyOf(props.connection)
     form.customKexText = customKexToText(profile.ssh?.security?.kexAlgorithms)
+    form.recoveryKeepalive = profile.ssh?.autoRecovery?.keepaliveIntervalSeconds ?? 15
+    form.recoveryMissed = profile.ssh?.autoRecovery?.maxMissedKeepalives ?? 3
+    form.recoveryInitial = profile.ssh?.autoRecovery?.initialRetryDelaySeconds ?? 5
+    form.recoveryMax = profile.ssh?.autoRecovery?.maxRetryDelaySeconds ?? 60
   },
 )
 
@@ -98,6 +123,10 @@ const saved = computed(() => {
     forwards: rowsOf(props.connection),
     securityPolicy: policyOf(props.connection),
     customKexText: customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms),
+    recoveryKeepalive: props.connection.profile.ssh?.autoRecovery?.keepaliveIntervalSeconds ?? 15,
+    recoveryMissed: props.connection.profile.ssh?.autoRecovery?.maxMissedKeepalives ?? 3,
+    recoveryInitial: props.connection.profile.ssh?.autoRecovery?.initialRetryDelaySeconds ?? 5,
+    recoveryMax: props.connection.profile.ssh?.autoRecovery?.maxRetryDelaySeconds ?? 60,
   })
 })
 
@@ -111,11 +140,15 @@ function shape(state: {
   forwards: ForwardRow[]
   securityPolicy: SshPolicyId
   customKexText: string
+  recoveryKeepalive: number | string
+  recoveryMissed: number | string
+  recoveryInitial: number | string
+  recoveryMax: number | string
 }): string {
   const ports = state.forwards
     .map((f) => `${f.name}|${f.localPort}|${f.remoteHost}|${f.remotePort}`)
     .join(' ')
-  return `${state.host.trim()}|${Number(state.port) || 22}|${state.user.trim()}|${ports}|${state.securityPolicy}|${state.customKexText.trim()}`
+  return `${state.host.trim()}|${Number(state.port) || 22}|${state.user.trim()}|${ports}|${state.securityPolicy}|${state.customKexText.trim()}|${state.recoveryKeepalive}|${state.recoveryMissed}|${state.recoveryInitial}|${state.recoveryMax}`
 }
 
 const saving = ref(false)
@@ -146,6 +179,10 @@ function revert() {
   form.forwards = rowsOf(props.connection)
   form.securityPolicy = policyOf(props.connection)
   form.customKexText = customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms)
+  form.recoveryKeepalive = props.connection.profile.ssh?.autoRecovery?.keepaliveIntervalSeconds ?? 15
+  form.recoveryMissed = props.connection.profile.ssh?.autoRecovery?.maxMissedKeepalives ?? 3
+  form.recoveryInitial = props.connection.profile.ssh?.autoRecovery?.initialRetryDelaySeconds ?? 5
+  form.recoveryMax = props.connection.profile.ssh?.autoRecovery?.maxRetryDelaySeconds ?? 60
   error.value = ''
   note.value = ''
 }
@@ -189,6 +226,7 @@ async function readCommand() {
 }
 
 function submit() {
+  if (switching.value || saving.value) return
   error.value = ''
   note.value = ''
 
@@ -233,6 +271,13 @@ function submit() {
       ssh: {
         user: form.user.trim(),
         security,
+        autoRecovery: {
+          enabled: !isSession.value && recoveryEnabled.value,
+          keepaliveIntervalSeconds: Number(form.recoveryKeepalive) || 15,
+          maxMissedKeepalives: Number(form.recoveryMissed) || 3,
+          initialRetryDelaySeconds: Number(form.recoveryInitial) || 5,
+          maxRetryDelaySeconds: Number(form.recoveryMax) || 60,
+        },
         forwards: isSession.value
           ? []
           : form.forwards.map((row) => ({
@@ -267,7 +312,7 @@ defineExpose({
         {{
           isSession
             ? 'Configure the SSH destination and security options. Changes apply on the next connection.'
-            : 'Configure the SSH destination and saved port mappings. Changes apply on the next connection.'
+            : 'Changes to the SSH server and saved port mappings apply the next time you connect.'
         }}
       </p>
     </header>
@@ -382,8 +427,12 @@ defineExpose({
                 Remove
               </button>
             </div>
-            <div class="mt-2 flex items-center gap-2">
+            <div class="mt-2 grid gap-3 sm:grid-cols-[auto_1fr]">
+              <div>
+              <label :for="`local-port-${index}`" class="block text-xs text-ink-muted">On this device</label>
+              <span class="font-mono text-xs">127.0.0.1:</span>
               <input
+                :id="`local-port-${index}`"
                 v-model="row.localPort"
                 type="number"
                 min="1"
@@ -391,8 +440,12 @@ defineExpose({
                 placeholder="16443"
                 class="w-24 rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 font-mono text-xs text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
               />
-              <span class="shrink-0 text-xs text-ink-faint">on this machine →</span>
+              </div>
+              <div>
+              <span class="block text-xs text-ink-muted">Destination from the SSH server</span>
+              <div class="flex items-center gap-1">
               <input
+                aria-label="Destination host"
                 v-model="row.remoteHost"
                 type="text"
                 placeholder="localhost"
@@ -401,6 +454,7 @@ defineExpose({
               />
               <span class="shrink-0 text-xs text-ink-faint">:</span>
               <input
+                aria-label="Destination port"
                 v-model="row.remotePort"
                 type="number"
                 min="1"
@@ -408,6 +462,8 @@ defineExpose({
                 placeholder="6443"
                 class="w-24 rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 font-mono text-xs text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
               />
+              </div>
+              </div>
             </div>
           </div>
         </div>
@@ -417,9 +473,7 @@ defineExpose({
         </p>
 
         <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          The address on the right is resolved on the SSH server, so
-          <span class="font-mono">localhost</span> means the server itself. Ports listen on
-          127.0.0.1 only.
+          In the destination field, <span class="font-mono">localhost</span> means the SSH server itself.
         </p>
       </div>
 
@@ -474,6 +528,48 @@ defineExpose({
         </details>
       </div>
 
+      <div v-if="!isSession" class="space-y-3 rounded-xl border border-line bg-surface-2 p-4">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h3 id="recovery-label" class="text-sm font-semibold text-ink">Reconnect automatically if disconnected</h3>
+            <p aria-live="polite" class="mt-1 text-xs leading-relaxed text-ink-muted">
+              {{ switching ? 'Saving…' : recoveryEnabled
+                ? 'On. If this tunnel drops, Tobiro will try to reconnect. No restart needed.'
+                : 'Off. If this tunnel drops, reconnect manually.' }}
+            </p>
+          </div>
+          <button type="button" role="switch" aria-labelledby="recovery-label" :aria-checked="recoveryEnabled"
+            :disabled="saving || switching" @click="toggleRecovery"
+            class="no-drag inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-line-strong px-0.5 focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50"
+            :class="recoveryEnabled ? 'justify-end bg-brand' : 'justify-start bg-surface-1'">
+            <span class="size-4 rounded-full" :class="recoveryEnabled ? 'bg-white' : 'bg-ink-muted'" />
+          </button>
+        </div>
+        <p v-if="switchError" role="alert" class="text-xs text-bad">{{ switchError }}</p>
+        <details>
+          <summary class="no-drag cursor-pointer text-xs font-medium text-ink-muted">Advanced recovery settings</summary>
+          <p class="my-2 text-xs text-ink-muted">Use Save tunnel to apply timing changes.</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="block text-xs text-ink-muted">
+            Keepalive interval (seconds)
+            <input v-model.number="form.recoveryKeepalive" type="number" min="5" max="300" class="mt-1 w-full rounded-xl border border-line bg-surface-1 px-3 py-2 text-sm text-ink" />
+          </label>
+          <label class="block text-xs text-ink-muted">
+            Max missed keepalives
+            <input v-model.number="form.recoveryMissed" type="number" min="1" max="20" class="mt-1 w-full rounded-xl border border-line bg-surface-1 px-3 py-2 text-sm text-ink" />
+          </label>
+          <label class="block text-xs text-ink-muted">
+            Initial retry delay (seconds)
+            <input v-model.number="form.recoveryInitial" type="number" min="1" max="300" class="mt-1 w-full rounded-xl border border-line bg-surface-1 px-3 py-2 text-sm text-ink" />
+          </label>
+          <label class="block text-xs text-ink-muted">
+            Max retry delay (seconds)
+            <input v-model.number="form.recoveryMax" type="number" min="1" max="600" class="mt-1 w-full rounded-xl border border-line bg-surface-1 px-3 py-2 text-sm text-ink" />
+          </label>
+        </div>
+        </details>
+      </div>
+
       <p v-if="error" class="rounded-xl bg-bad/10 px-3 py-2 text-sm text-bad">{{ error }}</p>
       <p v-else-if="note" class="text-xs text-ok">{{ note }}</p>
 
@@ -489,7 +585,7 @@ defineExpose({
         <button
           type="submit"
           class="no-drag rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-surface-1 transition hover:bg-brand-strong disabled:opacity-50"
-          :disabled="saving || !dirty"
+          :disabled="switching || saving || !dirty"
         >
           {{ saving ? 'Saving…' : 'Save tunnel' }}
         </button>

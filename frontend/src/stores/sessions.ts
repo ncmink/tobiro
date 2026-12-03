@@ -9,6 +9,7 @@ import {
   FillNativeLoginHotkey,
   OpenNativeClient,
   RefreshStatus,
+  RetryTunnelRecovery,
   SetNativeFillProfile,
   SubmitOTP,
   ApproveSSHHostKey,
@@ -291,6 +292,23 @@ export const useSessionsStore = defineStore('sessions', () => {
     }
   }
 
+  async function retryTunnelRecovery(profileId: string) {
+    busy.value = { ...busy.value, [profileId]: true }
+    delete errors.value[profileId]
+    try {
+      await RetryTunnelRecovery(profileId)
+      return true
+    } catch (err) {
+      errors.value = {
+        ...errors.value,
+        [profileId]: errorMessage(err, 'Could not retry recovery'),
+      }
+      return false
+    } finally {
+      busy.value = { ...busy.value, [profileId]: false }
+    }
+  }
+
   async function refresh() {
     try {
       const latest = await RefreshStatus()
@@ -330,6 +348,7 @@ export const useSessionsStore = defineStore('sessions', () => {
     submitOtp,
     cancelOtp,
     answerHostKey,
+    retryTunnelRecovery,
     refresh,
   }
 })

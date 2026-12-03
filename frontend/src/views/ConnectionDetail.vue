@@ -129,6 +129,35 @@ function filterDashboardByTag(key: string, value: string) {
 
 const forwards = computed(() => session.value?.forwards ?? [])
 
+const tunnelRecovery = computed(() => session.value?.tunnelRecovery ?? null)
+const showTunnelRecovery = computed(
+  () =>
+    isTunnel.value &&
+    (state.value === 'recovering' ||
+      state.value === 'recovery_waiting' ||
+      state.value === 'recovery_blocked' ||
+      state.value === 'degraded'),
+)
+const recoveryRetryBusy = ref(false)
+
+function formatRetryAt(iso: string | undefined): string {
+  if (!iso) return ''
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at)) return ''
+  const delta = Math.max(0, Math.ceil((at - Date.now()) / 1000))
+  if (delta <= 0) return 'now'
+  return `in ${delta}s`
+}
+
+async function retryRecoveryNow() {
+  recoveryRetryBusy.value = true
+  try {
+    await sessions.retryTunnelRecovery(props.id)
+  } finally {
+    recoveryRetryBusy.value = false
+  }
+}
+
 const hostKeyChange = ref<domain.HostKeyChange | null>(null)
 const showHostKeyReview = ref(false)
 
@@ -546,6 +575,52 @@ onUnmounted(() => {
       </p>
       <p v-else-if="session?.detail" class="mt-2 text-sm text-ink-muted">{{ session.detail }}</p>
       <p v-else-if="active && state !== 'connected' && !isSSH" class="mt-2 text-sm text-ink-muted">The connection is updating. Its status is shown above.</p>
+      <div
+        v-if="showTunnelRecovery"
+        class="mt-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-ink"
+      >
+        <p class="font-semibold">Tunnel auto recovery</p>
+        <p v-if="tunnelRecovery?.dependencyDetail" class="mt-1 text-ink-muted">
+          {{ tunnelRecovery.dependencyDetail }}
+        </p>
+        <p v-else-if="tunnelRecovery?.blockedReason" class="mt-1 text-bad">
+          {{ tunnelRecovery.blockedReason }}
+        </p>
+        <p v-else-if="session?.detail" class="mt-1 text-ink-muted">{{ session.detail }}</p>
+        <dl class="mt-3 grid gap-2 text-xs text-ink-muted sm:grid-cols-2">
+          <div v-if="tunnelRecovery?.attempt">
+            <dt class="text-ink-faint">Attempt</dt>
+            <dd class="mt-0.5 font-mono text-ink">{{ tunnelRecovery.attempt }}</dd>
+          </div>
+          <div v-if="tunnelRecovery?.nextRetryAt">
+            <dt class="text-ink-faint">Next retry</dt>
+            <dd class="mt-0.5 text-ink">{{ formatRetryAt(tunnelRecovery.nextRetryAt) }}</dd>
+          </div>
+          <div v-if="tunnelRecovery?.lastDisconnect">
+            <dt class="text-ink-faint">Last loss</dt>
+            <dd class="mt-0.5 text-ink">{{ tunnelRecovery.lastDisconnect }}</dd>
+          </div>
+        </dl>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button
+            v-if="state === 'recovery_blocked' || state === 'recovery_waiting'"
+            type="button"
+            class="no-drag rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-surface-1 disabled:opacity-50"
+            :disabled="recoveryRetryBusy || sessions.isBusy(id)"
+            @click="retryRecoveryNow"
+          >
+            Retry now
+          </button>
+          <button
+            type="button"
+            class="no-drag rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-ink"
+            :disabled="sessions.isBusy(id)"
+            @click="requestDisconnect"
+          >
+            Stop recovery
+          </button>
+        </div>
+      </div>
       <SshConnectionSecurity
         v-if="isSSH"
         :interactive="isSession"

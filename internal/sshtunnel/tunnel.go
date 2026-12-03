@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,6 +49,15 @@ type securitySink func(domain.SSHConnectionSecurity)
 type dialConnFunc func(ctx context.Context) (net.Conn, string, error)
 type configFactory func(context.Context) (*ssh.ClientConfig, *verifier, error)
 
+// tunnelHooks wires auto recovery into an existing supervisor without a second manager.
+type tunnelHooks struct {
+	settings        func() domain.AutoRecoverySettings
+	wantConnected   func() bool
+	publishRecovery func(*domain.TunnelRecoveryStatus)
+	onRecovered     func([]domain.PortForward)
+	audit           func(event string)
+}
+
 type tunnel struct {
 	profile    domain.VPNProfile
 	config     *ssh.ClientConfig
@@ -55,6 +65,7 @@ type tunnel struct {
 	log        *logging.Logger
 	onState    stateSink
 	onSecurity securitySink
+	hooks      tunnelHooks
 
 	dialConn dialConnFunc
 
@@ -68,8 +79,16 @@ type tunnel struct {
 	forwarders []*forwarder
 	closed     bool
 
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel   context.CancelFunc
+	done     chan struct{}
+	retryNow chan struct{}
+
+	missedKeepalives int
+	recoveryAttempt  int
+	backoff          time.Duration
+	stableAt         time.Time
+	keepaliveBusy    atomic.Bool
+	clock            recoveryClock
 }
 
 // open dials the server, binds every forward, and starts supervising.
@@ -77,7 +96,12 @@ type tunnel struct {
 // The first dial is synchronous on purpose: a bad password or an unaccepted
 // host key is the user's own next action, and reporting it as a failed connect
 // is far more useful than a connection that claims to be coming up forever.
-func open(ctx context.Context, profile domain.VPNProfile, configFor configFactory, log *logging.Logger, onState stateSink, onSecurity securitySink, dialConn dialConnFunc, gate *prerequisiteGate) (*tunnel, error) {
+func open(ctx context.Context, profile domain.VPNProfile, configFor configFactory, log *logging.Logger, onState stateSink, onSecurity securitySink, dialConn dialConnFunc, gate *prerequisiteGate, hooks tunnelHooks) (*tunnel, error) {
+	settings := hooks.settings()
+	initial := time.Duration(settings.InitialRetryDelaySeconds) * time.Second
+	if initial == 0 {
+		initial = redialMin
+	}
 	t := &tunnel{
 		profile:    profile,
 		configFor:  configFor,
@@ -86,7 +110,10 @@ func open(ctx context.Context, profile domain.VPNProfile, configFor configFactor
 		onSecurity: onSecurity,
 		dialConn:   dialConn,
 		gate:       gate,
+		hooks:      hooks,
 		done:       make(chan struct{}),
+		retryNow:   make(chan struct{}, 1),
+		backoff:    initial,
 	}
 
 	client, err := t.dial(ctx, nil)
@@ -109,6 +136,7 @@ func open(ctx context.Context, profile domain.VPNProfile, configFor configFactor
 	// which returns as soon as the tunnel is up.
 	superviseCtx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
+	t.stableAt = time.Now()
 	go t.supervise(superviseCtx)
 
 	return t, nil
@@ -268,7 +296,16 @@ func (t *tunnel) supervise(ctx context.Context) {
 		if !t.watch(ctx) {
 			return
 		}
-		if !t.repair(ctx) {
+		settings := t.hooks.settings()
+		if !settings.Enabled || (t.hooks.wantConnected != nil && !t.hooks.wantConnected()) {
+			t.audit(EventTransportLost)
+			clearNegotiatedSecurity(t.onSecurity)
+			t.onState(domain.StateFailed, "transport lost")
+			t.dropTransport()
+			return
+		}
+		t.audit(EventRecoveryStarted)
+		if !t.repair(ctx, settings) {
 			return
 		}
 	}
@@ -278,21 +315,47 @@ func (t *tunnel) supervise(ctx context.Context) {
 // whether the caller should try to repair the tunnel, which is false when the
 // tunnel was closed deliberately.
 func (t *tunnel) watch(ctx context.Context) bool {
-	ticker := time.NewTicker(keepaliveInterval)
+	settings := t.hooks.settings()
+	interval := keepaliveInterval
+	if settings.Enabled && settings.KeepaliveIntervalSeconds > 0 {
+		interval = time.Duration(settings.KeepaliveIntervalSeconds) * time.Second
+	}
+	timeout := keepaliveTimeout
+	if interval/2 > timeout {
+		timeout = interval / 2
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-t.retryNow:
+			continue
 		case <-ticker.C:
-			if err := t.keepalive(); err != nil {
+			if err := t.keepalive(timeout); err != nil {
 				if t.isClosed() {
 					return false
 				}
+				t.missedKeepalives++
+				limit := settings.MaxMissedKeepalives
+				if !settings.Enabled || limit <= 0 {
+					limit = 1
+				}
+				if t.missedKeepalives < limit {
+					continue
+				}
 				t.log.Warn("Tunnel to %s stopped answering: %v", t.profile.Endpoint(), err)
-				t.onState(domain.StateConnecting, "reconnecting")
+				t.audit(EventTransportLost)
+				clearNegotiatedSecurity(t.onSecurity)
+				t.onState(domain.StateDegraded, "transport lost")
 				return true
+			}
+			t.missedKeepalives = 0
+			if !t.stableAt.IsZero() && t.clock.Now().Sub(t.stableAt) > time.Minute {
+				t.recoveryAttempt = 0
+				t.backoff = time.Duration(settings.InitialRetryDelaySeconds) * time.Second
 			}
 		}
 	}
@@ -300,7 +363,12 @@ func (t *tunnel) watch(ctx context.Context) bool {
 
 // keepalive asks the server a question it is required to answer. The reply is
 // meaningless; only the fact that one arrived matters.
-func (t *tunnel) keepalive() error {
+func (t *tunnel) keepalive(timeout time.Duration) error {
+	if !t.keepaliveBusy.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer t.keepaliveBusy.Store(false)
+
 	t.mu.Lock()
 	client := t.client
 	t.mu.Unlock()
@@ -310,17 +378,38 @@ func (t *tunnel) keepalive() error {
 
 	result := make(chan error, 1)
 	go func() {
-		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
-		result <- err
+		result <- keepaliveRequest(client)
 	}()
 
 	select {
 	case err := <-result:
 		t.maybeNotifyRekey(client)
 		return err
-	case <-time.After(keepaliveTimeout):
+	case <-time.After(timeout):
+		_ = client.Close()
+		t.mu.Lock()
+		if t.client == client {
+			t.client = nil
+		}
+		t.mu.Unlock()
 		return errors.New("the server did not answer a keepalive")
 	}
+}
+
+func keepaliveRequest(client *ssh.Client) error {
+	replied, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+	if err == nil {
+		return nil
+	}
+	if replied {
+		return nil
+	}
+	// A negative reply still proves the peer answered.
+	msg := err.Error()
+	if strings.Contains(msg, "unhandled") || strings.Contains(msg, "failure") {
+		return nil
+	}
+	return err
 }
 
 func (t *tunnel) maybeNotifyRekey(client *ssh.Client) {
@@ -357,29 +446,92 @@ func (t *tunnel) maybeNotifyRekey(client *ssh.Client) {
 	t.onSecurity(sec)
 }
 
-// repair redials with backoff until the tunnel is up again or it is closed.
-func (t *tunnel) repair(ctx context.Context) bool {
+func (t *tunnel) dropTransport() {
 	t.mu.Lock()
-	if t.client != nil {
-		_ = t.client.Close()
-		t.client = nil
-	}
+	client := t.client
+	t.client = nil
 	t.mu.Unlock()
+	if client != nil {
+		_ = client.Close()
+	}
+}
 
-	delay := redialMin
+func (t *tunnel) audit(event string) {
+	if t.hooks.audit != nil {
+		t.hooks.audit(event)
+	}
+}
+
+// nudgeRecovery wakes a waiting supervisor to retry immediately.
+func (t *tunnel) nudgeRecovery() {
+	select {
+	case t.retryNow <- struct{}{}:
+	default:
+	}
+}
+
+// repair redials with backoff until the tunnel is up again or it is closed.
+func (t *tunnel) repair(ctx context.Context, settings domain.AutoRecoverySettings) bool {
+	t.dropTransport()
+	initial := time.Duration(settings.InitialRetryDelaySeconds) * time.Second
+	maxDelay := time.Duration(settings.MaxRetryDelaySeconds) * time.Second
+	if initial == 0 {
+		initial = redialMin
+	}
+	if maxDelay == 0 {
+		maxDelay = redialMax
+	}
+	if t.backoff == 0 {
+		t.backoff = initial
+	}
+
 	for {
+		if t.isClosed() || (t.hooks.wantConnected != nil && !t.hooks.wantConnected()) {
+			t.audit(EventRecoveryCancelled)
+			return false
+		}
+		if !t.hooks.settings().Enabled {
+			t.audit(EventRecoveryCancelled)
+			return false
+		}
+
 		if block, detail := t.waitForPrerequisites(ctx); block {
-			if detail != "" {
-				t.onState(domain.StateConnecting, detail)
-			}
+			t.audit(EventRecoveryWaiting)
+			t.onState(domain.StateRecoveryWaiting, detail)
+			t.publish(&domain.TunnelRecoveryStatus{
+				Attempt:          t.recoveryAttempt,
+				LastDisconnect:     "transport lost",
+				DependencyDetail: detail,
+			})
 			select {
 			case <-ctx.Done():
 				return false
+			case <-t.retryNow:
+				continue
 			case <-time.After(2 * time.Second):
 				continue
 			}
 		}
+
+		release, ok := acquireRecoverySlot()
+		if !ok {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-t.retryNow:
+			case <-time.After(2 * time.Second):
+			}
+			continue
+		}
+
+		t.recoveryAttempt++
+		next := t.clock.Now().Add(t.backoff)
+		t.publish(&domain.TunnelRecoveryStatus{Attempt: t.recoveryAttempt, NextRetryAt: &next, LastDisconnect: "transport lost"})
+		t.onState(domain.StateRecovering, "reconnecting")
+		t.audit(EventRecoveryAttempt)
+
 		client, err := t.dial(ctx, nil)
+		release()
 		if err == nil {
 			t.mu.Lock()
 			if t.closed {
@@ -389,25 +541,65 @@ func (t *tunnel) repair(ctx context.Context) bool {
 			}
 			t.client = client
 			t.mu.Unlock()
-
+			for _, f := range t.forwarders {
+				if f.stopped.Load() {
+					err = errors.New("a local forwarder stopped")
+					_ = client.Close()
+					t.dropTransport()
+					break
+				}
+			}
+		}
+		if err == nil {
+			now := t.clock.Now()
+			t.stableAt = now
+			t.recoveryAttempt = 0
+			t.backoff = initial
+			last := now
+			t.publish(&domain.TunnelRecoveryStatus{LastRecoveryAt: &last})
+			t.audit(EventRecoverySucceeded)
 			t.log.Info("Tunnel to %s is back up", t.profile.Endpoint())
 			t.onState(domain.StateConnected, "reconnected")
+			if t.hooks.onRecovered != nil {
+				t.hooks.onRecovered(specs(t.forwarders))
+			}
 			return true
+		}
+
+		kind := KindOf(err)
+		if !recoverableFailure(kind) {
+			reason := t.log.Redact(err.Error())
+			t.audit(EventRecoveryBlocked)
+			t.onState(domain.StateRecoveryBlocked, reason)
+			t.publish(&domain.TunnelRecoveryStatus{Attempt: t.recoveryAttempt, BlockedReason: reason, LastDisconnect: "transport lost"})
+			select {
+			case <-ctx.Done():
+				return false
+			case <-t.retryNow:
+				t.backoff = initial
+				continue
+			}
 		}
 
 		if t.isClosed() {
 			return false
 		}
-		t.log.Warn("Could not reconnect to %s, retrying in %s: %v", t.profile.Endpoint(), delay, err)
+		t.log.Warn("Could not reconnect to %s, retrying in %s: %v", t.profile.Endpoint(), t.backoff, err)
+		t.audit(EventRecoveryFailed)
 
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(delay):
+		case <-t.retryNow:
+		case <-time.After(t.backoff):
 		}
-		if delay *= 2; delay > redialMax {
-			delay = redialMax
-		}
+		t.backoff = recoveryDelay(initial, maxDelay, t.recoveryAttempt)
+	}
+}
+
+func (t *tunnel) publish(status *domain.TunnelRecoveryStatus) {
+	if t.hooks.publishRecovery != nil {
+		t.hooks.publishRecovery(status)
 	}
 }
 

@@ -61,6 +61,9 @@ type Manager struct {
 	inflight   map[string]context.CancelFunc
 	connectGen map[string]uint64
 
+	// desired is true after an explicit Connect until Disconnect clears it.
+	desired map[string]bool
+
 	changedKeys map[string]pendingHostKey
 }
 
@@ -74,6 +77,7 @@ func NewManager(profiles ProfileReader, credentials CredentialResolver, sessions
 		tunnels:     make(map[string]*tunnel),
 		inflight:    make(map[string]context.CancelFunc),
 		connectGen:  make(map[string]uint64),
+		desired:     make(map[string]bool),
 		changedKeys: make(map[string]pendingHostKey),
 	}
 }
@@ -140,7 +144,26 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		profile.Name, profile.EndpointDisplay(), defaultString(credential.ID, "ssh-agent"))
 
 	configFor := func(dialCtx context.Context) (*ssh.ClientConfig, *verifier, error) {
-		dialCtx = domain.WithSSHAttempt(dialCtx, sess)
+		live, ok := m.sessions.Get(profileID)
+		if ok {
+			dialCtx = domain.WithSSHAttempt(dialCtx, live)
+		} else {
+			dialCtx = domain.WithSSHAttempt(dialCtx, sess)
+		}
+		profile, err := m.profiles.Get(profileID)
+		if err != nil {
+			return nil, nil, err
+		}
+		cred := credential
+		if credentialID != "" {
+			cred, err = m.credentials.Resolve(credentialID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if cred.ProfileID != profileID {
+				return nil, nil, fmt.Errorf("credential %s does not belong to this connection", credentialID)
+			}
+		}
 		v := NewVerifier(dialCtx, profileID, m.knownHosts, m.prompter, m.log)
 		v.SetOnChanged(func(change domain.HostKeyChange, key ssh.PublicKey) {
 			m.mu.Lock()
@@ -149,12 +172,35 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 				m.changedKeys[profileID] = pendingHostKey{change, key}
 			}
 		})
-		cfg, err := clientConfig(dialCtx, profile, credential, v.HostKeyCallback(), authPrompter(m.prompter))
+		cfg, err := clientConfig(dialCtx, profile, cred, v.HostKeyCallback(), authPrompter(m.prompter))
 		return cfg, v, err
 	}
 
+	m.mu.Lock()
+	m.desired[profileID] = true
+	m.mu.Unlock()
+
 	gate := newPrerequisiteGate(profile, m.profiles, m.sessions)
 	state, security := m.sink(profileID), m.securitySink(profileID)
+	hooks := tunnelHooks{
+		settings: func() domain.AutoRecoverySettings {
+			p, err := m.profiles.Get(profileID)
+			if err != nil {
+				return domain.DefaultAutoRecovery()
+			}
+			return p.SSH.AutoRecovery.Normalise()
+		},
+		wantConnected:   func() bool { return m.wantConnected(profileID) },
+		publishRecovery: m.recoverySink(profileID),
+		onRecovered: func(forwards []domain.PortForward) {
+			_, _ = m.sessions.TransitionWith(profileID, domain.StateConnected, func(s *domain.VPNSession) {
+				s.Forwards = forwards
+				s.Detail = "reconnected"
+				s.TunnelRecovery = nil
+			})
+		},
+		audit: func(event string) { m.log.Info("ssh audit %s profile=%s", event, profile.Name) },
+	}
 	t, err := open(connectCtx, profile, configFor, m.log, func(s domain.ConnectionState, d string) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -167,7 +213,7 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		if m.connectGen[profileID] == gen {
 			security(s)
 		}
-	}, m.dialConn(profile), gate)
+	}, m.dialConn(profile), gate, hooks)
 	if err != nil {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -222,6 +268,7 @@ func (m *Manager) Disconnect(ctx context.Context, profileID string) (domain.VPNS
 	}
 
 	m.mu.Lock()
+	m.desired[profileID] = false
 	if cancel, ok := m.inflight[profileID]; ok {
 		cancel()
 		delete(m.inflight, profileID)
@@ -350,6 +397,47 @@ func (m *Manager) securitySink(profileID string) securitySink {
 	}
 }
 
+func (m *Manager) wantConnected(profileID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.desired[profileID]
+}
+
+// RetryTunnelRecovery nudges a paused tunnel supervisor to try again now.
+func (m *Manager) RetryTunnelRecovery(profileID string) error {
+	m.mu.Lock()
+	t := m.tunnels[profileID]
+	m.mu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no SSH tunnel is active for this profile")
+	}
+	state := m.sessions.State(profileID)
+	switch state {
+	case domain.StateRecoveryBlocked, domain.StateRecoveryWaiting, domain.StateRecovering, domain.StateDegraded:
+	default:
+		return fmt.Errorf("recovery is not active")
+	}
+	t.nudgeRecovery()
+	return nil
+}
+
+func (m *Manager) recoverySink(profileID string) func(*domain.TunnelRecoveryStatus) {
+	return func(status *domain.TunnelRecoveryStatus) {
+		current, ok := m.sessions.Get(profileID)
+		if !ok {
+			return
+		}
+		var copy *domain.TunnelRecoveryStatus
+		if status != nil {
+			c := *status
+			copy = &c
+		}
+		_, _ = m.sessions.TransitionWith(profileID, current.State, func(s *domain.VPNSession) {
+			s.TunnelRecovery = copy
+		})
+	}
+}
+
 func (m *Manager) sink(profileID string) stateSink {
 	return func(state domain.ConnectionState, detail string) {
 		_, err := m.sessions.TransitionWith(profileID, state, func(s *domain.VPNSession) {
@@ -361,6 +449,15 @@ func (m *Manager) sink(profileID string) stateSink {
 			}
 			if state == domain.StateConnected {
 				s.Detail = ""
+				if detail == "reconnected" {
+					s.Detail = detail
+				}
+			}
+			if state == domain.StateRecoveryWaiting || state == domain.StateRecovering || state == domain.StateRecoveryBlocked || state == domain.StateDegraded {
+				if detail != "" {
+					s.Detail = detail
+				}
+				s.SSHSecurity = nil
 			}
 		})
 		if err != nil {

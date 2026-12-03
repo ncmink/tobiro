@@ -186,9 +186,10 @@ func validateForwardShapes(forwards []PortForward) error {
 // SSHSettings is everything an SSH profile needs beyond the host and port it
 // shares with every other profile.
 type SSHSettings struct {
-	User     string              `json:"user"`
-	Forwards []PortForward       `json:"forwards"`
-	Security SSHSecuritySettings `json:"security,omitempty"`
+	User          string                `json:"user"`
+	Forwards      []PortForward         `json:"forwards"`
+	Security      SSHSecuritySettings     `json:"security,omitempty"`
+	AutoRecovery  AutoRecoverySettings  `json:"autoRecovery,omitempty"`
 }
 
 // Validate checks the SSH-specific half of a profile that is ready to be used.
@@ -201,6 +202,9 @@ func (s SSHSettings) Validate() error {
 		return err
 	}
 	if err := s.Security.Validate(); err != nil {
+		return err
+	}
+	if err := s.AutoRecovery.Validate(); err != nil {
 		return err
 	}
 	return validateForwardShapes(s.Forwards)
@@ -220,6 +224,9 @@ func (s SSHSettings) ValidateDraft() error {
 		}
 	}
 	if err := s.Security.Validate(); err != nil {
+		return err
+	}
+	if err := s.AutoRecovery.Validate(); err != nil {
 		return err
 	}
 	return validateForwardShapes(s.Forwards)
@@ -281,9 +288,10 @@ func (in TunnelInput) Validate() error {
 // Normalise trims the settings and applies the defaults the form leaves out.
 func (s SSHSettings) Normalise() SSHSettings {
 	out := SSHSettings{
-		User:     strings.TrimSpace(s.User),
-		Security: s.Security.Normalise(),
-		Forwards: make([]PortForward, 0, len(s.Forwards)),
+		User:         strings.TrimSpace(s.User),
+		Security:     s.Security.Normalise(),
+		AutoRecovery: s.AutoRecovery.Normalise(),
+		Forwards:     make([]PortForward, 0, len(s.Forwards)),
 	}
 	for _, f := range s.Forwards {
 		host := strings.TrimSpace(f.RemoteHost)

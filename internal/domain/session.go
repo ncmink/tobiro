@@ -18,8 +18,12 @@ const (
 	StateAuthenticating ConnectionState = "authenticating"
 	StateWaitingForOTP  ConnectionState = "waiting_for_otp"
 	StateConnected      ConnectionState = "connected"
-	StateDisconnecting  ConnectionState = "disconnecting"
-	StateFailed         ConnectionState = "failed"
+	StateDisconnecting    ConnectionState = "disconnecting"
+	StateFailed           ConnectionState = "failed"
+	StateDegraded         ConnectionState = "degraded"
+	StateRecovering       ConnectionState = "recovering"
+	StateRecoveryWaiting  ConnectionState = "recovery_waiting"
+	StateRecoveryBlocked  ConnectionState = "recovery_blocked"
 )
 
 // allowedTransitions defines the state machine explicitly. Anything not listed
@@ -38,9 +42,13 @@ var allowedTransitions = map[ConnectionState][]ConnectionState{
 	StateConnecting:     {StateAuthenticating, StateConnected, StateFailed, StateDisconnecting},
 	StateAuthenticating: {StateWaitingForOTP, StateConnected, StateFailed, StateDisconnecting},
 	StateWaitingForOTP:  {StateAuthenticating, StateConnected, StateFailed, StateDisconnecting},
-	StateConnected:      {StateConnecting, StateDisconnecting, StateFailed, StateDisconnected},
-	StateDisconnecting:  {StateDisconnected, StateFailed},
-	StateFailed:         {StateConnecting, StateDisconnected, StateConnected},
+	StateConnected:         {StateConnecting, StateDegraded, StateRecovering, StateDisconnecting, StateFailed, StateDisconnected},
+	StateDegraded:          {StateRecovering, StateConnected, StateDisconnecting, StateFailed, StateDisconnected},
+	StateRecovering:        {StateRecoveryWaiting, StateRecoveryBlocked, StateConnected, StateDisconnecting, StateFailed, StateDisconnected},
+	StateRecoveryWaiting:   {StateRecovering, StateDisconnecting, StateFailed, StateDisconnected},
+	StateRecoveryBlocked:   {StateRecovering, StateDisconnecting, StateFailed, StateDisconnected},
+	StateDisconnecting:     {StateDisconnected, StateFailed},
+	StateFailed:            {StateConnecting, StateDisconnected, StateConnected},
 }
 
 // CanTransition reports whether from -> to is a legal move.
@@ -65,7 +73,8 @@ func (s ConnectionState) IsTerminal() bool {
 // Disconnect rather than Connect).
 func (s ConnectionState) IsActive() bool {
 	switch s {
-	case StateConnecting, StateAuthenticating, StateWaitingForOTP, StateConnected, StateDisconnecting:
+	case StateConnecting, StateAuthenticating, StateWaitingForOTP, StateConnected, StateDisconnecting,
+		StateDegraded, StateRecovering, StateRecoveryWaiting, StateRecoveryBlocked:
 		return true
 	default:
 		return false
@@ -106,6 +115,9 @@ type VPNSession struct {
 	// SSHSecurity is negotiated handshake metadata for SSH tunnels only.
 	// Runtime-only; never persisted.
 	SSHSecurity *SSHConnectionSecurity `json:"sshSecurity,omitempty"`
+
+	// TunnelRecovery is SSH-tunnel-only auto recovery progress. Runtime-only.
+	TunnelRecovery *TunnelRecoveryStatus `json:"tunnelRecovery,omitempty"`
 }
 
 // DurationSeconds reports how long the tunnel has been up, or 0 if it never
@@ -151,6 +163,8 @@ type SessionView struct {
 
 	SSHSecurity *SSHConnectionSecurity `json:"sshSecurity,omitempty"`
 
+	TunnelRecovery *TunnelRecoveryStatus `json:"tunnelRecovery,omitempty"`
+
 	DurationSeconds int `json:"durationSeconds"`
 }
 
@@ -172,6 +186,7 @@ func (s VPNSession) View() SessionView {
 		Error:           s.Error,
 		Detail:          s.Detail,
 		SSHSecurity:     s.SSHSecurity,
+		TunnelRecovery:  s.TunnelRecovery,
 		DurationSeconds: s.DurationSeconds(),
 	}
 }

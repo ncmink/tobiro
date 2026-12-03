@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -36,6 +37,36 @@ func TestATunnelIsCreatedEmptyAndSetUpAfterwards(t *testing.T) {
 	}
 	if err := configured.ReadyToConnect(); err != nil {
 		t.Fatalf("a configured tunnel is still not ready: %v", err)
+	}
+}
+
+func TestRecoverySwitchPersistsOnlyTheOptIn(t *testing.T) {
+	svc, _ := newService(t)
+	p := tunnel(t, svc, "Test tunnel", "")
+	p.SSH.AutoRecovery = domain.DefaultAutoRecovery()
+	p.SSH.AutoRecovery.MaxRetryDelaySeconds = 120
+	p, err := svc.SetTunnel(p.ID, domain.TunnelInput{Host: p.Host, Port: p.Port, SSH: p.SSH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		if _, err := svc.SetTunnelRecoveryEnabled(p.ID, enabled); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.Get(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := p
+		want.UpdatedAt = got.UpdatedAt
+		want.SSH.AutoRecovery.Enabled = enabled
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("switch changed fields other than enabled and updatedAt")
+		}
+	}
+	vpn := create(t, svc, "VPN", "")
+	if _, err := svc.SetTunnelRecoveryEnabled(vpn.ID, true); err == nil {
+		t.Fatal("VPN accepted tunnel-only switch")
 	}
 }
 

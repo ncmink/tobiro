@@ -18,6 +18,7 @@ export {
 
 export type {
     AuthMethodInfo,
+    AutoRecoverySettings,
     Capabilities,
     ClientInfo,
     CredentialInput,
@@ -38,6 +39,7 @@ export type {
     StartupState,
     Tag,
     TunnelInput,
+    TunnelRecoveryStatus,
     VPNProfile,
     VendorProfileField,
     VendorProfileOption

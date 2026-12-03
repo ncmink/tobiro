@@ -517,6 +517,13 @@ func TestATunnelRepairsItselfAfterTheConnectionDies(t *testing.T) {
 
 	r := newRig(t)
 	r.trustTheServer(t)
+	r.profiles.profile.SSH.AutoRecovery = domain.AutoRecoverySettings{
+		Enabled:                  true,
+		KeepaliveIntervalSeconds: 5,
+		MaxMissedKeepalives:      1,
+		InitialRetryDelaySeconds: 1,
+		MaxRetryDelaySeconds:     2,
+	}
 
 	live, err := r.manager.Connect(context.Background(), "p1", "c1")
 	if err != nil {
@@ -535,7 +542,7 @@ func TestATunnelRepairsItselfAfterTheConnectionDies(t *testing.T) {
 	// The outage has to be visible as an outage. A tunnel that quietly stopped
 	// carrying traffic while still claiming to be connected is the state this
 	// supervisor exists to prevent.
-	awaitState(t, states, domain.StateConnecting)
+	awaitState(t, states, domain.StateRecovering)
 	awaitState(t, states, domain.StateConnected)
 
 	// The same local port, still bound. It stays that way across the outage on

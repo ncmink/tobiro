@@ -255,6 +255,16 @@ func (a *App) SaveTunnel(profileID string, input domain.TunnelInput) (Connection
 	return a.buildConnectionView(p), nil
 }
 
+// SetTunnelRecoveryEnabled applies the current tunnel's reconnect preference without reconnecting.
+func (a *App) SetTunnelRecoveryEnabled(profileID string, enabled bool) (ConnectionView, error) {
+	p, err := a.profiles.SetTunnelRecoveryEnabled(profileID, enabled)
+	if err != nil {
+		return ConnectionView{}, a.describe(err)
+	}
+	a.bridge.Notify(domain.EventProfileChanged, p.ID)
+	return a.buildConnectionView(p), nil
+}
+
 // DeleteConnection removes a profile along with its accounts and their secrets.
 func (a *App) DeleteConnection(profileID string) error {
 	if a.sessions.State(profileID).IsActive() {
@@ -351,6 +361,18 @@ func (a *App) Connect(call context.Context, profileID string, credentialID strin
 		return sess.View(), a.describe(err)
 	}
 	return sess.View(), nil
+}
+
+// RetryTunnelRecovery asks an SSH tunnel supervisor to try reconnecting now.
+func (a *App) RetryTunnelRecovery(profileID string) error {
+	p, err := a.profiles.Get(profileID)
+	if err != nil {
+		return err
+	}
+	if !p.IsSSHTunnel() {
+		return fmt.Errorf("only SSH tunnels support auto recovery")
+	}
+	return a.tunnels.RetryTunnelRecovery(profileID)
 }
 
 // Disconnect tears down a tunnel.

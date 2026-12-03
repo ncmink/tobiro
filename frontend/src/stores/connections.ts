@@ -16,6 +16,7 @@ import {
   MoveConnection,
   RefreshProviderDetection,
   SaveTunnel,
+  SetTunnelRecoveryEnabled,
   SetDefaultCredential,
   SetGroupHidden,
   GetClientStartup,
@@ -206,6 +207,11 @@ export const useConnectionsStore = defineStore('connections', () => {
     return updated
   }
 
+  async function setRecoveryEnabled(id: string, enabled: boolean) {
+    const updated = await SetTunnelRecoveryEnabled(id, enabled)
+    connections.value = connections.value.map((c) => c.profile.id === id ? updated : c)
+  }
+
   /**
    * Files a connection under another group. An empty name takes it out of every
    * group. Allowed while connected — a group is not part of how it connects.
@@ -331,6 +337,7 @@ export const useConnectionsStore = defineStore('connections', () => {
     createConnection,
     updateConnection,
     saveTunnel,
+    setRecoveryEnabled,
     moveConnection,
     removeConnection,
     addCredential,

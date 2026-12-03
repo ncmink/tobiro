@@ -63,6 +63,12 @@ type Connection struct {
 
 	SSHSecurityPolicy  string   `yaml:"sshSecurityPolicy,omitempty"`
 	SSHKexAlgorithms   []string `yaml:"sshKexAlgorithms,omitempty"`
+
+	AutoRecoveryEnabled            *bool `yaml:"autoRecoveryEnabled,omitempty"`
+	AutoRecoveryKeepaliveSeconds   int   `yaml:"autoRecoveryKeepaliveIntervalSeconds,omitempty"`
+	AutoRecoveryMaxMissedKeepalive int   `yaml:"autoRecoveryMaxMissedKeepalives,omitempty"`
+	AutoRecoveryInitialRetrySec    int   `yaml:"autoRecoveryInitialRetryDelaySeconds,omitempty"`
+	AutoRecoveryMaxRetrySec        int   `yaml:"autoRecoveryMaxRetryDelaySeconds,omitempty"`
 }
 
 // Forward is one local port an SSH tunnel lends to the customer network.
@@ -127,6 +133,14 @@ func Build(profiles []domain.VPNProfile, accountsOf func(profileID string) []dom
 			}
 			if sec.Policy == domain.SSHPolicyCustom && len(sec.KexAlgorithms) > 0 {
 				conn.SSHKexAlgorithms = append([]string(nil), sec.KexAlgorithms...)
+			}
+			ar := p.SSH.AutoRecovery.Normalise()
+			if ar.Enabled {
+				conn.AutoRecoveryEnabled = &ar.Enabled
+				conn.AutoRecoveryKeepaliveSeconds = ar.KeepaliveIntervalSeconds
+				conn.AutoRecoveryMaxMissedKeepalive = ar.MaxMissedKeepalives
+				conn.AutoRecoveryInitialRetrySec = ar.InitialRetryDelaySeconds
+				conn.AutoRecoveryMaxRetrySec = ar.MaxRetryDelaySeconds
 			}
 			for _, f := range p.SSH.Forwards {
 				conn.Forwards = append(conn.Forwards, Forward{
@@ -225,12 +239,22 @@ func (c Connection) ProfileInput() domain.ProfileInput {
 		VendorProfile: strings.TrimSpace(c.VendorProfile),
 		Notes:         c.Notes,
 	}
+	ar := domain.DefaultAutoRecovery()
+	if c.AutoRecoveryEnabled != nil && *c.AutoRecoveryEnabled {
+		ar.Enabled = true
+		ar.KeepaliveIntervalSeconds = c.AutoRecoveryKeepaliveSeconds
+		ar.MaxMissedKeepalives = c.AutoRecoveryMaxMissedKeepalive
+		ar.InitialRetryDelaySeconds = c.AutoRecoveryInitialRetrySec
+		ar.MaxRetryDelaySeconds = c.AutoRecoveryMaxRetrySec
+		ar = ar.Normalise()
+	}
 	in.SSH = domain.SSHSettings{
 		User: strings.TrimSpace(c.SSHUser),
 		Security: domain.SSHSecuritySettings{
 			Policy:        domain.SSHSecurityPolicy(strings.TrimSpace(c.SSHSecurityPolicy)),
 			KexAlgorithms: append([]string(nil), c.SSHKexAlgorithms...),
 		}.Normalise(),
+		AutoRecovery: ar,
 	}
 	for _, f := range c.Forwards {
 		in.SSH.Forwards = append(in.SSH.Forwards, domain.PortForward{

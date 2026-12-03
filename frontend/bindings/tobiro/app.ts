@@ -450,6 +450,13 @@ export function RestartPublishedService(serviceID: string): $CancellablePromise<
 }
 
 /**
+ * RetryTunnelRecovery asks an SSH tunnel supervisor to try reconnecting now.
+ */
+export function RetryTunnelRecovery(profileID: string): $CancellablePromise<void> {
+    return $Call.ByID(252691208, profileID);
+}
+
+/**
  * SSHKnownHostsLocation reports where Tobiro stores SSH host keys.
  */
 export function SSHKnownHostsLocation(): $CancellablePromise<string> {
@@ -516,6 +523,13 @@ export function SetGroupHidden(group: string, hidden: boolean): $CancellableProm
  */
 export function SetNativeFillProfile(profileID: string): $CancellablePromise<void> {
     return $Call.ByID(108337498, profileID);
+}
+
+/**
+ * SetTunnelRecoveryEnabled applies the current tunnel's reconnect preference without reconnecting.
+ */
+export function SetTunnelRecoveryEnabled(profileID: string, enabled: boolean): $CancellablePromise<$models.ConnectionView> {
+    return $Call.ByID(3176262731, profileID, enabled);
 }
 
 /**
