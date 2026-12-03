@@ -17,7 +17,7 @@ async function replace() {
   replacing.value = true
   error.value = ''
   try {
-    await ReplaceHostKey(props.change.profileId, props.change.fingerprint)
+    await ReplaceHostKey(props.change.profileId, props.change.fingerprint,props.change.sessionId,props.change.generation)
     emit('replaced')
   } catch (err) {
     error.value = errorMessage(err, 'Could not replace the host key')

@@ -17,7 +17,12 @@ import (
 
 type uiBridge struct {
 	pendingMu sync.Mutex
-	pending   map[string]chan promptAnswer
+	pending   map[string]pendingPrompt
+}
+type pendingPrompt struct {
+	kind    string
+	answers chan promptAnswer
+	ctx     context.Context
 }
 
 type promptAnswer struct {
@@ -26,7 +31,7 @@ type promptAnswer struct {
 }
 
 func newUIBridge() *uiBridge {
-	return &uiBridge{pending: make(map[string]chan promptAnswer)}
+	return &uiBridge{pending: make(map[string]pendingPrompt)}
 }
 
 func (b *uiBridge) Notify(event string, payload any) {
@@ -50,11 +55,26 @@ const nativeFillCountdownSeconds = 5
 
 const hostKeyPromptTimeout = 2 * time.Minute
 
+const maxInteractionResponseRunes = 512
+
+func (b *uiBridge) RequestKeyboardInteractive(ctx context.Context, profileID string, questions []string, echos []bool) ([]string, error) {
+	answers := make([]string, len(questions))
+	for i, q := range questions {
+		answer, err := b.RequestOTP(ctx, domain.InteractionRequest{ProfileID: profileID, Kind: domain.InteractionSSHKeyboard, Prompt: "SSH authentication", Message: q})
+		if err != nil {
+			return nil, err
+		}
+		answers[i] = answer
+	}
+	return answers, nil
+}
+
 func (b *uiBridge) RequestOTP(ctx context.Context, req domain.InteractionRequest) (string, error) {
-	requestID, answers, release := b.await()
+	requestID, answers, release := b.await(ctx, "otp")
 	defer release()
 
 	b.Notify(domain.EventOTPRequired, OTPRequestView{
+		SessionID: domain.SSHAttemptFrom(ctx).SessionID, Generation: domain.SSHAttemptFrom(ctx).Generation,
 		RequestID: requestID,
 		ProfileID: req.ProfileID,
 		Prompt:    defaultText(req.Prompt, "One-time code"),
@@ -69,7 +89,7 @@ func (b *uiBridge) RequestOTP(ctx context.Context, req domain.InteractionRequest
 }
 
 func (b *uiBridge) AwaitNativeFill(ctx context.Context, req domain.NativeFillRequest) error {
-	requestID, answers, release := b.await()
+	requestID, answers, release := b.await(ctx, "native")
 	defer release()
 
 	b.present()
@@ -86,11 +106,14 @@ func (b *uiBridge) AwaitNativeFill(ctx context.Context, req domain.NativeFillReq
 }
 
 func (b *uiBridge) ConfirmHostKey(ctx context.Context, req domain.HostKeyRequest) (bool, error) {
-	requestID, answers, release := b.await()
+	promptCtx, cancel := context.WithTimeout(ctx, hostKeyPromptTimeout)
+	defer cancel()
+	requestID, answers, release := b.await(promptCtx, "host")
 	defer release()
 
 	b.present()
 	b.Notify(domain.EventHostKeyReview, HostKeyRequestView{
+		SessionID: domain.SSHAttemptFrom(ctx).SessionID, Generation: domain.SSHAttemptFrom(ctx).Generation,
 		RequestID:   requestID,
 		ProfileID:   req.ProfileID,
 		Host:        req.Host,
@@ -99,24 +122,22 @@ func (b *uiBridge) ConfirmHostKey(ctx context.Context, req domain.HostKeyRequest
 		KnownHosts:  req.KnownHosts,
 	})
 
-	promptCtx, cancel := context.WithTimeout(ctx, hostKeyPromptTimeout)
-	defer cancel()
-
-	if _, err := wait(promptCtx, answers); err != nil {
+	answer, err := wait(promptCtx, answers)
+	if err != nil {
 		if errors.Is(err, domain.ErrInteractionCancelled) {
 			return false, nil
 		}
 		return false, err
 	}
-	return true, nil
+	return answer.code == "accept" && promptCtx.Err() == nil, nil
 }
 
-func (b *uiBridge) await() (string, chan promptAnswer, func()) {
+func (b *uiBridge) await(ctx context.Context, kind string) (string, chan promptAnswer, func()) {
 	requestID := uuid.NewString()
 	answers := make(chan promptAnswer, 1)
 
 	b.pendingMu.Lock()
-	b.pending[requestID] = answers
+	b.pending[requestID] = pendingPrompt{kind, answers, ctx}
 	b.pendingMu.Unlock()
 
 	return requestID, answers, func() {
@@ -131,6 +152,9 @@ func wait(ctx context.Context, answers chan promptAnswer) (promptAnswer, error) 
 	case <-ctx.Done():
 		return promptAnswer{}, fmt.Errorf("the connection attempt was cancelled")
 	case answer := <-answers:
+		if ctx.Err() != nil {
+			return promptAnswer{}, ctx.Err()
+		}
 		if answer.cancelled {
 			return promptAnswer{}, domain.ErrInteractionCancelled
 		}
@@ -139,47 +163,29 @@ func wait(ctx context.Context, answers chan promptAnswer) (promptAnswer, error) 
 }
 
 func (b *uiBridge) proceedInteraction(requestID string) error {
+	return b.answer(requestID, "native", promptAnswer{})
+}
+func (b *uiBridge) answer(requestID, kind string, answer promptAnswer) error {
 	b.pendingMu.Lock()
-	ch, ok := b.pending[requestID]
-	b.pendingMu.Unlock()
-	if !ok {
+	defer b.pendingMu.Unlock()
+	p, ok := b.pending[requestID]
+	if !ok || p.ctx.Err() != nil || (!answer.cancelled && p.kind != kind) {
 		return fmt.Errorf("this prompt is no longer waiting for an answer")
 	}
-	select {
-	case ch <- promptAnswer{}:
-		return nil
-	default:
-		return fmt.Errorf("this prompt already received an answer")
-	}
+	delete(b.pending, requestID)
+	p.answers <- answer
+	return nil
 }
 
 func (b *uiBridge) resolveOTP(requestID, code string) error {
-	b.pendingMu.Lock()
-	ch, ok := b.pending[requestID]
-	b.pendingMu.Unlock()
-	if !ok {
-		return fmt.Errorf("this prompt is no longer waiting for an answer")
+	if len(code) > 4*maxInteractionResponseRunes || len([]rune(code)) > maxInteractionResponseRunes {
+		return fmt.Errorf("the response is too long")
 	}
-	select {
-	case ch <- promptAnswer{code: code}:
-		return nil
-	default:
-		return fmt.Errorf("this prompt already received an answer")
-	}
+	return b.answer(requestID, "otp", promptAnswer{code: code})
 }
 
 func (b *uiBridge) cancelInteraction(requestID string) error {
-	b.pendingMu.Lock()
-	ch, ok := b.pending[requestID]
-	b.pendingMu.Unlock()
-	if !ok {
-		return nil
-	}
-	select {
-	case ch <- promptAnswer{cancelled: true}:
-	default:
-	}
-	return nil
+	return b.answer(requestID, "", promptAnswer{cancelled: true})
 }
 
 func (b *uiBridge) onSessionChanged(s domain.VPNSession) {

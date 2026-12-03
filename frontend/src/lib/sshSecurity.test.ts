@@ -24,6 +24,9 @@ describe('sshSecurity', () => {
       status: 'pqc_hybrid',
       policy: 'prefer_pqc',
       keyExchange: 'mlkem768x25519-sha256',
+      verifiedHostFingerprint: 'SHA256:test',
+      clientAuthenticated: true,
+      remoteEndpoint: 'example.test:22',
     }
     const live = coerceSession(JSON.stringify([{ profileId: 'target', state: 'connected', sshSecurity: security }]))
     assert.deepEqual(live?.sshSecurity, security)

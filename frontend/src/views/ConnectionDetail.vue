@@ -14,7 +14,9 @@ import ForwardList from '@/components/ForwardList.vue'
 import HostKeyChangedDialog from '@/components/HostKeyChangedDialog.vue'
 import ProviderIcon from '@/components/ProviderIcon.vue'
 import SshConnectionSecurity from '@/components/SshConnectionSecurity.vue'
+import SshTerminal from '@/components/SshTerminal.vue'
 import TunnelSettings from '@/components/TunnelSettings.vue'
+import { isSSHFamily, isSSHSession, isSSHTunnel } from '@/lib/sshKind'
 import { connectionId, connectionTreeParentId, descendants, findNode, forest } from '@/lib/chain'
 import {
   accountToConnectWith,
@@ -42,9 +44,13 @@ const credentials = computed(() =>
   connection.value ? connectionCredentials(connection.value) : [],
 )
 
-const section = ref<'overview' | 'accounts' | 'settings'>('overview')
+const section = ref<'overview' | 'terminal' | 'accounts' | 'settings'>('overview')
+const isSSH = computed(() => isSSHFamily(connection.value?.profile.kind))
+const isSession = computed(() => isSSHSession(connection.value?.profile.kind))
+const isTunnel = computed(() => isSSHTunnel(connection.value?.profile.kind))
 const sections = computed(() => [
   { id: 'overview' as const, label: 'Overview' },
+  ...(isSession.value ? [{ id: 'terminal' as const, label: 'Terminal' }] : []),
   ...(!connection.value?.managesOwnAccount ? [{ id: 'accounts' as const, label: 'Accounts' }] : []),
   { id: 'settings' as const, label: 'Settings' },
 ])
@@ -121,7 +127,6 @@ function filterDashboardByTag(key: string, value: string) {
   router.push({ name: 'dashboard', query: { q: `${key}=${value}` } })
 }
 
-const isSSH = computed(() => connection.value?.profile.kind === 'ssh')
 const forwards = computed(() => session.value?.forwards ?? [])
 
 const hostKeyChange = ref<domain.HostKeyChange | null>(null)
@@ -181,12 +186,12 @@ function requestDisconnect() {
     pendingDisconnect.value = true
     return
   }
-  void sessions.disconnect(props.id)
+  void sessions.disconnect(props.id, isSession.value)
 }
 
 function confirmDisconnectAll() {
   pendingDisconnect.value = false
-  void sessions.disconnect(props.id)
+  void sessions.disconnect(props.id, isSession.value)
 }
 
 /**
@@ -208,6 +213,16 @@ const connectable = computed(() => {
   const target = connection.value
   return target ? canConnect(target) : false
 })
+
+const needsSSHServerConfig = computed(() => {
+  const p = connection.value?.profile
+  if (!p || !isSSH.value) return false
+  return !String(p.host ?? '').trim() || !String(p.ssh?.user ?? '').trim()
+})
+
+function openSettingsTab() {
+  section.value = 'settings'
+}
 
 function openCredentialForm(credential: domain.CredentialView | null) {
   editingCredential.value = credential
@@ -242,7 +257,9 @@ async function saveTunnel(input: domain.TunnelInput) {
     await store.saveTunnel(props.id, input)
     tunnelSettings.value?.done()
   } catch (err) {
-    tunnelSettings.value?.fail(errorMessage(err, 'Could not save the tunnel'))
+    tunnelSettings.value?.fail(
+      errorMessage(err, isSession.value ? 'Could not save SSH settings' : 'Could not save the tunnel'),
+    )
   }
 }
 
@@ -425,7 +442,7 @@ onUnmounted(() => {
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="flex min-w-0 items-start gap-4">
           <ProviderIcon
-            v-if="connection.profile.kind !== 'ssh'"
+            v-if="!isSSH"
             :provider="connection.profile.provider"
           />
           <div class="min-w-0">
@@ -451,13 +468,13 @@ onUnmounted(() => {
         <div class="flex flex-wrap items-center gap-2">
           <ConnectionStatus :state="state" class="mr-2" />
           <button
-            v-if="active && capabilities?.canDisconnect"
+            v-if="(active && capabilities?.canDisconnect) || (isSession && sessions.isBusy(id))"
             type="button"
             class="no-drag rounded-xl border border-line-strong px-4 py-2 text-sm font-medium text-ink transition hover:border-bad/60 hover:text-bad disabled:opacity-50"
-            :disabled="sessions.isBusy(id)"
+            :disabled="sessions.isBusy(id) && !isSession"
             @click="requestDisconnect"
           >
-            {{ activeDependents.length ? 'Disconnect all' : 'Disconnect' }}
+            {{ isSession && sessions.isBusy(id) ? 'Cancel connection' : activeDependents.length ? 'Disconnect all' : 'Disconnect' }}
           </button>
           <button
             v-else-if="!active && connectable"
@@ -514,6 +531,15 @@ onUnmounted(() => {
     </nav>
 
     <section v-show="section === 'overview'" aria-label="Connection overview" class="rounded-2xl border border-line bg-surface-1 p-6">
+      <p
+        v-if="needsSSHServerConfig"
+        class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm text-ink"
+      >
+        <span>Add the SSH server, port and username under Settings before connecting.</span>
+        <button type="button" class="no-drag rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-surface-1" @click="openSettingsTab">
+          Open Settings
+        </button>
+      </p>
       <h2 class="text-base font-semibold text-ink">Current session</h2>
       <p v-if="!active && !isSSH" class="mt-2 text-sm text-ink-muted">
         Connect to see your assigned address, account and network status.
@@ -522,6 +548,7 @@ onUnmounted(() => {
       <p v-else-if="active && state !== 'connected' && !isSSH" class="mt-2 text-sm text-ink-muted">The connection is updating. Its status is shown above.</p>
       <SshConnectionSecurity
         v-if="isSSH"
+        :interactive="isSession"
         :security="session?.sshSecurity"
         :state="state"
         :saved-policy="connection.profile.ssh?.security?.policy"
@@ -586,11 +613,15 @@ onUnmounted(() => {
             {{ activeAccount.username }}
           </dd>
         </div>
-        <div>
+        <div v-if="isSession">
+          <dt class="text-xs text-ink-faint">Remote SSH endpoint</dt>
+          <dd class="mt-1 break-all font-mono text-sm text-ink">{{ session?.sshSecurity?.remoteEndpoint || 'Unknown' }}</dd>
+        </div>
+        <div v-else>
           <dt class="text-xs text-ink-faint">{{ isSSH ? 'Listening on' : 'Assigned IP' }}</dt>
           <dd class="mt-1 font-mono text-sm text-ink">{{ session?.assignedIp || '—' }}</dd>
         </div>
-        <div>
+        <div v-if="!isSession">
           <dt class="text-xs text-ink-faint">Interface</dt>
           <dd class="mt-1 font-mono text-sm text-ink">{{ session?.interface || '—' }}</dd>
         </div>
@@ -602,9 +633,9 @@ onUnmounted(() => {
         </div>
       </dl>
 
-      <div v-if="state === 'connected' && forwards.length" class="mt-5 border-t border-line pt-5">
+      <div v-if="!isSession && state === 'connected' && forwards.length" class="mt-5 border-t border-line pt-5">
         <p class="mb-2 text-xs font-medium text-ink-faint">Forwarded ports</p>
-        <ForwardList :forwards="forwards" :server="connection.profile.host" />
+        <ForwardList v-if="isTunnel" :forwards="forwards" :server="connection.profile.host" />
 
         <!-- Editing a live tunnel is allowed, so what was saved can differ from
              what is bound. Saying so is the difference between a puzzling list
@@ -755,6 +786,15 @@ onUnmounted(() => {
             : 'No accounts yet. Add one to connect.'
         }}
       </p>
+    </section>
+
+    <section
+      v-show="section === 'terminal' && isSession"
+      aria-label="SSH terminal"
+      class="rounded-2xl border border-line bg-surface-1 p-4"
+    >
+      <SshTerminal v-if="active && isSession && session" :key="session.id" :profile-id="id" :session-id="session.id" :generation="session.generation ?? 0" :active="state === 'connected'" />
+      <p v-else class="text-sm text-ink-muted">Connect to open the remote terminal.</p>
     </section>
 
     <div v-show="section === 'settings'" class="space-y-5" aria-label="Connection settings">

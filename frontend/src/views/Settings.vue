@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 
 import { CheckForUpdate, ClearLogs, GetLogs, GetUpdateSettings, SetAutoCheckUpdates } from '@/api'
 import type { logging } from '@/lib/bindings'
-import { EventsOn } from '@/api'
+import { EventsOn, ImportSSHKnownHostsFromUser } from '@/api'
 import ProviderIcon from '@/components/ProviderIcon.vue'
 import { useTheme, type ThemePreference } from '@/lib/theme'
 import { useConnectionsStore } from '@/stores/connections'
@@ -30,6 +30,17 @@ const allTabs: { id: SettingsTab; label: string }[] = [
 ]
 
 const activeTab = ref<SettingsTab>('general')
+const trustMessage = ref('')
+const importing = ref(false)
+async function importTrust() {
+  importing.value = true
+  try {
+    const added = await ImportSSHKnownHostsFromUser()
+    trustMessage.value = `Imported ${added} new trusted host record(s). Existing keys were not replaced.`
+  } catch (error) {
+    trustMessage.value = `Import refused: ${String(error)}`
+  } finally { importing.value = false }
+}
 const visibleTabs = computed(() =>
   allTabs.filter((tab) => tab.id !== 'shortcuts' || fillShortcut.supported),
 )
@@ -268,6 +279,12 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
       <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <!-- General -->
         <div v-if="activeTab === 'general'" class="mx-auto max-w-2xl space-y-8">
+          <section aria-label="SSH host trust">
+            <h2 class="text-base font-semibold text-ink">Trusted SSH hosts</h2>
+            <p class="my-2 text-sm text-ink-muted">Copy explicit host keys from ~/.ssh/known_hosts into Tobiro. A conflicting, marked, hashed or pattern record stops the whole import.</p>
+            <button type="button" class="btn-ghost" :disabled="importing" @click="importTrust">Import trusted hosts</button>
+            <p role="status" class="mt-2 text-sm text-ink">{{ trustMessage }}</p>
+          </section>
           <section aria-labelledby="appearance-heading">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>

@@ -94,6 +94,8 @@ export function errorMessage(error: unknown, fallback = 'Something went wrong'):
 }
 
 type LooseSession = {
+  id?: string
+  generation?: number
   profileId?: string
   ProfileID?: string
   state?: string
@@ -118,6 +120,8 @@ type LooseSession = {
 
 /** Wails events sometimes arrive with Go field names instead of json tags. */
 export function coerceSession(raw: unknown): {
+  id: string
+  generation: number
   profileId: string
   state: string
   assignedIp: string
@@ -147,6 +151,8 @@ export function coerceSession(raw: unknown): {
 
   return {
     profileId,
+    id: session.id || '',
+    generation: session.generation || 0,
     state: session.state || session.State || 'disconnected',
     assignedIp: session.assignedIp || session.AssignedIP || '',
     interface: session.interface || session.Interface || '',

@@ -16,7 +16,7 @@ on:
 
 env:
   APP_NAME: Tobiro
-  GO_VERSION: '1.25.0'
+  GO_VERSION: '1.26.11'
   NODE_VERSION: '22'
   WAILS_VERSION: v3.0.0-beta.9
   PROTOCOL_REPO: ncmink/biebie-protocol
@@ -54,6 +54,11 @@ jobs:
 
       - name: Wire biebie-protocol for CI
         run: go mod edit -replace github.com/ncmink/biebie-protocol=./biebie-protocol
+
+      - name: Security gate (govulncheck)
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          go test ./internal/domain/... ./internal/sshtunnel/... ./internal/sshsession/... ./internal/sshcore/... ./internal/access/...
 
       - name: Install wails3
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
@@ -214,6 +219,12 @@ jobs:
       - name: Wire biebie-protocol for CI
         shell: bash
         run: go mod edit -replace github.com/ncmink/biebie-protocol=./biebie-protocol
+
+      - name: Security gate (govulncheck)
+        shell: bash
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          go test ./internal/domain/... ./internal/sshtunnel/... ./internal/sshsession/... ./internal/sshcore/... ./internal/access/...
 
       - name: Install NSIS
         shell: pwsh

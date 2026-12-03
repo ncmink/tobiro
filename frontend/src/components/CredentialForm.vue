@@ -4,6 +4,7 @@ import { computed, reactive, ref } from 'vue'
 import type { domain } from '@/lib/bindings'
 import AppModal from '@/components/AppModal.vue'
 import AppSelect from '@/components/AppSelect.vue'
+import { isSSHFamily } from '@/lib/sshKind'
 
 const props = withDefaults(
   defineProps<{
@@ -21,7 +22,7 @@ const emit = defineEmits<{
 }>()
 
 const editing = computed(() => Boolean(props.credential))
-const isSSH = computed(() => props.kind === 'ssh')
+const isSSH = computed(() => isSSHFamily(props.kind))
 
 const form = reactive({
   label: props.credential?.label ?? '',

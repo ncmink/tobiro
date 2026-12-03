@@ -82,6 +82,16 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, appDirName, dataFileName), nil
 }
 
+// SSHKnownHostsPath is Tobiro's application-owned SSH host trust file.
+// It is not the user's global ~/.ssh/known_hosts unless explicitly imported.
+func SSHKnownHostsPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user config dir: %w", err)
+	}
+	return filepath.Join(dir, appDirName, "ssh_known_hosts"), nil
+}
+
 // Open loads the store at path, creating an empty document if absent.
 func Open(path string) (*Store, error) {
 	s := &Store{path: path, data: newData()}

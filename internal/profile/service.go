@@ -192,10 +192,10 @@ func checkReference(d *store.Data, id, targetID string, jump bool, self *domain.
 	}
 
 	if jump {
-		if self != nil && !self.IsSSH() {
-			return errors.New("only an SSH tunnel can use a jump host")
+		if self != nil && !self.IsSSHFamily() {
+			return errors.New("only an SSH connection can use a jump host")
 		}
-		if !target.IsSSH() {
+		if !target.IsSSHTunnel() {
 			return errors.New("a jump host must be an SSH tunnel")
 		}
 	}
@@ -277,7 +277,7 @@ func (s *Service) Update(id string, in domain.ProfileInput) (domain.VPNProfile, 
 			d.Profiles[i].Tags = in.Tags
 
 			switch {
-			case in.Kind != domain.KindSSH:
+			case !in.Kind.IsSSHFamily():
 				d.Profiles[i].Host = in.Host
 				d.Profiles[i].Port = in.Port
 				d.Profiles[i].SSH = domain.SSHSettings{}
@@ -579,8 +579,8 @@ func (s *Service) SetTunnel(id string, in domain.TunnelInput) (domain.VPNProfile
 			if d.Profiles[i].ID != id {
 				continue
 			}
-			if !d.Profiles[i].IsSSH() {
-				return fmt.Errorf("%q is not an SSH tunnel", d.Profiles[i].Name)
+			if !d.Profiles[i].IsSSHFamily() {
+				return fmt.Errorf("%q is not an SSH connection", d.Profiles[i].Name)
 			}
 			d.Profiles[i].Host = in.Host
 			d.Profiles[i].Port = in.Port

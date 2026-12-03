@@ -71,7 +71,7 @@ func TestKeyAccountAgainstPasswordOnlyServerExplainsMismatch(t *testing.T) {
 }
 
 func TestAuthMismatchHintIgnoresOtherErrors(t *testing.T) {
-	if h := authMismatchHint("u", []string{"password"}, nil, errors.New("ssh: handshake failed: EOF")); h != "" {
+	if h := AuthMismatchHint("u", []string{"password"}, nil, errors.New("ssh: handshake failed: EOF")); h != "" {
 		t.Fatalf("got %q", h)
 	}
 }
@@ -152,7 +152,7 @@ func dialKeyPassword(t *testing.T, addr, loginPassword string) error {
 		LoginPassword:  loginPassword,
 	}
 	profile := domain.VPNProfile{SSH: domain.SSHSettings{User: "egpts"}}
-	cfg, err := clientConfig(profile, cred, ssh.InsecureIgnoreHostKey())
+	cfg, err := clientConfig(context.Background(), profile, cred, ssh.InsecureIgnoreHostKey(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestKeyPlusPasswordAccountSatisfiesBothFactors(t *testing.T) {
 func TestKeyOnlyAccountAgainstKeyThenPasswordServerSaysPasswordIsNeeded(t *testing.T) {
 	addr, _ := startKeyThenPasswordServer(t, "s3cret")
 	cred := domain.Credential{AuthMethod: domain.AuthSSHKey, PrivateKeyPath: os.Getenv("TOBIRO_TEST_KEY")}
-	cfg, err := clientConfig(domain.VPNProfile{SSH: domain.SSHSettings{User: "egpts"}}, cred, ssh.InsecureIgnoreHostKey())
+	cfg, err := clientConfig(context.Background(), domain.VPNProfile{SSH: domain.SSHSettings{User: "egpts"}}, cred, ssh.InsecureIgnoreHostKey(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

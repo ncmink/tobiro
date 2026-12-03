@@ -21,6 +21,7 @@ type Observer func(domain.VPNSession)
 // app re-detects reality from the vendor clients rather than trusting a stale
 // file that claims a tunnel is up.
 type Manager struct {
+	generation uint64
 	mu       sync.RWMutex
 	sessions map[string]domain.VPNSession // keyed by profile ID
 
@@ -57,7 +58,9 @@ func (m *Manager) Start(profileID, credentialID string) (domain.VPNSession, erro
 		return domain.VPNSession{}, fmt.Errorf("this connection is already %s", existing.State)
 	}
 
+	m.generation++
 	s := domain.VPNSession{
+		Generation: m.generation,
 		ID:           uuid.NewString(),
 		ProfileID:    profileID,
 		CredentialID: credentialID,

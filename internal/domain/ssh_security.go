@@ -13,10 +13,10 @@ import (
 type SSHSecurityPolicy string
 
 const (
-	SSHPolicyAutomatic   SSHSecurityPolicy = "automatic"
-	SSHPolicyPreferPQC   SSHSecurityPolicy = "prefer_pqc"
-	SSHPolicyRequirePQC  SSHSecurityPolicy = "require_pqc"
-	SSHPolicyCustom      SSHSecurityPolicy = "custom"
+	SSHPolicyAutomatic  SSHSecurityPolicy = "automatic"
+	SSHPolicyPreferPQC  SSHSecurityPolicy = "prefer_pqc"
+	SSHPolicyRequirePQC SSHSecurityPolicy = "require_pqc"
+	SSHPolicyCustom     SSHSecurityPolicy = "custom"
 )
 
 // NormalizeSSHSecurityPolicy treats empty as automatic (backward compatible).
@@ -104,8 +104,8 @@ func (s SSHSecuritySettings) Validate() error {
 // Recognized post-quantum hybrid key exchange names (classification and docs).
 // Tobiro's SSH engine may implement only a subset.
 var (
-	KexMLKEM768X25519        = "mlkem768x25519-sha256"
-	KexSNTRUP761X25519       = "sntrup761x25519-sha512"
+	KexMLKEM768X25519         = "mlkem768x25519-sha256"
+	KexSNTRUP761X25519        = "sntrup761x25519-sha512"
 	KexSNTRUP761X25519OpenSSH = "sntrup761x25519-sha512@openssh.com"
 )
 
@@ -125,12 +125,12 @@ func IsRecognizedPQCKex(name string) bool {
 type SSHKexStatus string
 
 const (
-	SSHKexDisconnected     SSHKexStatus = "disconnected"
-	SSHKexNegotiating      SSHKexStatus = "negotiating"
-	SSHKexPQCHybrid        SSHKexStatus = "pqc_hybrid"
-	SSHKexClassicalOnly    SSHKexStatus = "classical_only"
-	SSHKexUnknown          SSHKexStatus = "unknown"
-	SSHKexPolicyRejected   SSHKexStatus = "policy_rejected"
+	SSHKexDisconnected   SSHKexStatus = "disconnected"
+	SSHKexNegotiating    SSHKexStatus = "negotiating"
+	SSHKexPQCHybrid      SSHKexStatus = "pqc_hybrid"
+	SSHKexClassicalOnly  SSHKexStatus = "classical_only"
+	SSHKexUnknown        SSHKexStatus = "unknown"
+	SSHKexPolicyRejected SSHKexStatus = "policy_rejected"
 )
 
 // ClassifyKex maps a negotiated key-exchange name to a display status.
@@ -157,15 +157,18 @@ func ClassifyKex(name string) SSHKexStatus {
 
 // SSHConnectionSecurity is runtime metadata for one live SSH handshake (not persisted).
 type SSHConnectionSecurity struct {
-	Status   SSHKexStatus        `json:"status"`
-	Policy   SSHSecurityPolicy   `json:"policy"`
+	Status SSHKexStatus      `json:"status"`
+	Policy SSHSecurityPolicy `json:"policy"`
 
-	KeyExchange         string `json:"keyExchange,omitempty"`
-	HostKeyAlgorithm    string `json:"hostKeyAlgorithm,omitempty"`
-	CipherClientToServer string `json:"cipherClientToServer,omitempty"`
-	CipherServerToClient string `json:"cipherServerToClient,omitempty"`
-	MACClientToServer   string `json:"macClientToServer,omitempty"`
-	MACServerToClient   string `json:"macServerToClient,omitempty"`
+	KeyExchange             string `json:"keyExchange,omitempty"`
+	HostKeyAlgorithm        string `json:"hostKeyAlgorithm,omitempty"`
+	VerifiedHostFingerprint string `json:"verifiedHostFingerprint,omitempty"`
+	ClientAuthenticated     bool   `json:"clientAuthenticated,omitempty"`
+	RemoteEndpoint          string `json:"remoteEndpoint,omitempty"`
+	CipherClientToServer    string `json:"cipherClientToServer,omitempty"`
+	CipherServerToClient    string `json:"cipherServerToClient,omitempty"`
+	MACClientToServer       string `json:"macClientToServer,omitempty"`
+	MACServerToClient       string `json:"macServerToClient,omitempty"`
 
 	NegotiatedAt *time.Time `json:"negotiatedAt,omitempty"`
 	Error        string     `json:"error,omitempty"`

@@ -25,12 +25,23 @@ import * as logging$0 from "./internal/logging/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function AckSSHTerminal(profileID: string, id: string, generation: number, seq: number): $CancellablePromise<void> {
+    return $Call.ByID(3477458392, profileID, id, generation, seq);
+}
+
 /**
  * AddCredential adds an account to a connection. The password goes straight to
  * the OS credential store and is never persisted in application data.
  */
 export function AddCredential(profileID: string, input: domain$0.CredentialInput): $CancellablePromise<domain$0.CredentialView> {
     return $Call.ByID(1803223789, profileID, input);
+}
+
+/**
+ * ResizeSSHTerminal sets the PTY geometry for a connected SSH session profile.
+ */
+export function ApproveSSHHostKey(requestID: string): $CancellablePromise<void> {
+    return $Call.ByID(3844340561, requestID);
 }
 
 /**
@@ -53,6 +64,10 @@ export function CheckForUpdate(): $CancellablePromise<void> {
  */
 export function ClearLogs(): $CancellablePromise<void> {
     return $Call.ByID(1566804265);
+}
+
+export function CloseSSHTerminal(profileID: string, id: string, generation: number): $CancellablePromise<void> {
+    return $Call.ByID(962778871, profileID, id, generation);
 }
 
 /**
@@ -154,7 +169,7 @@ export function GetBootstrap(): $CancellablePromise<$models.BootstrapView> {
 }
 
 /**
- * GetChangedHostKey returns the refused host key change for an SSH tunnel, or
+ * GetChangedHostKey returns the refused host key change for an SSH connection, or
  * nil when its last connect was not refused for that reason.
  */
 export function GetChangedHostKey(profileID: string): $CancellablePromise<domain$0.HostKeyChange | null> {
@@ -259,6 +274,14 @@ export function ImportConnections(): $CancellablePromise<$models.ImportResultVie
  */
 export function ImportSSHConfigHosts(parentID: string, aliases: string[] | null): $CancellablePromise<$models.ImportResultView> {
     return $Call.ByID(2758163299, parentID, aliases);
+}
+
+/**
+ * ImportSSHKnownHostsFromUser merges trusted host keys from the user's
+ * ~/.ssh/known_hosts into Tobiro's application-owned trust store.
+ */
+export function ImportSSHKnownHostsFromUser(): $CancellablePromise<number> {
+    return $Call.ByID(3124155079);
 }
 
 /**
@@ -402,11 +425,10 @@ export function RefreshStatus(): $CancellablePromise<domain$0.SessionView[] | nu
 }
 
 /**
- * ReplaceHostKey trusts the new key the user reviewed for this tunnel. The
- * fingerprint must match the one shown in the review.
+ * ReplaceHostKey trusts the new key the user reviewed. The fingerprint must match the one shown in the review.
  */
-export function ReplaceHostKey(profileID: string, fingerprint: string): $CancellablePromise<void> {
-    return $Call.ByID(3730566908, profileID, fingerprint);
+export function ReplaceHostKey(profileID: string, fingerprint: string, sessionID: string, generation: number): $CancellablePromise<void> {
+    return $Call.ByID(3730566908, profileID, fingerprint, sessionID, generation);
 }
 
 /**
@@ -416,11 +438,22 @@ export function ResetFillShortcut(): $CancellablePromise<void> {
     return $Call.ByID(3787756871);
 }
 
+export function ResizeSSHTerminal(profileID: string, id: string, generation: number, cols: number, rows: number): $CancellablePromise<void> {
+    return $Call.ByID(2203560041, profileID, id, generation, cols, rows);
+}
+
 /**
  * RestartPublishedService stops then starts the connector.
  */
 export function RestartPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
     return $Call.ByID(2946865757, serviceID);
+}
+
+/**
+ * SSHKnownHostsLocation reports where Tobiro stores SSH host keys.
+ */
+export function SSHKnownHostsLocation(): $CancellablePromise<string> {
+    return $Call.ByID(2474092428);
 }
 
 /**
@@ -568,4 +601,11 @@ export function ValidatePublishedIngress(input: $models.IngressValidateInput): $
  */
 export function VerifyPublicEndpoint(serviceID: string): $CancellablePromise<$models.PublicEndpointVerifyView> {
     return $Call.ByID(3396457540, serviceID);
+}
+
+/**
+ * WriteSSHTerminal sends keystrokes to the remote shell (bytes are base64-encoded).
+ */
+export function WriteSSHTerminal(profileID: string, id: string, generation: number, dataBase64: string): $CancellablePromise<void> {
+    return $Call.ByID(3917415886, profileID, id, generation, dataBase64);
 }

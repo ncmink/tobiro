@@ -32,8 +32,8 @@ const sessions = useSessionsStore()
            without checking it is the one action that makes the tunnel worth
            attacking, so the check is stated rather than implied. -->
       <p class="rounded-xl border border-warn/40 bg-warn/10 px-3 py-2.5 text-xs leading-relaxed text-ink">
-        Compare this fingerprint with the one the server's owner gave you. If they do not match,
-        something else is answering at this address — do not continue.
+        Verify this fingerprint using a trusted source before accepting it. Trusting a host for the
+        first time without independent verification may expose you to a man-in-the-middle attack.
       </p>
 
       <p class="text-xs leading-relaxed text-ink-muted">

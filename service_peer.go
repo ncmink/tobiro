@@ -116,6 +116,7 @@ func (a *App) shutdown(context.Context) {
 	// SSH tunnels live in this process, so closing the window has to close
 	// them. A listener left bound after the application exits would be a local
 	// port that answers and then goes nowhere.
+	if a.sshSessions != nil { a.sshSessions.Shutdown() }
 	a.tunnels.Shutdown()
 	if a.publisher != nil {
 		a.publisher.Shutdown()

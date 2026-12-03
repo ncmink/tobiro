@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -45,19 +46,22 @@ type securitySink func(domain.SSHConnectionSecurity)
 // holding the endpoint — kubectl, Biebie Kube, a browser — sees a connection
 // refused for a few seconds instead of losing the address entirely.
 type dialConnFunc func(ctx context.Context) (net.Conn, string, error)
+type configFactory func(context.Context) (*ssh.ClientConfig, *verifier, error)
 
 type tunnel struct {
-	profile domain.VPNProfile
-	config  *ssh.ClientConfig
-	log     *logging.Logger
+	profile    domain.VPNProfile
+	config     *ssh.ClientConfig
+	configFor  configFactory
+	log        *logging.Logger
 	onState    stateSink
 	onSecurity securitySink
 
 	dialConn dialConnFunc
 
 	lastAlgos ssh.NegotiatedAlgorithms
+	verified  *atomic.Pointer[string]
 	hasAlgos  bool
-	gate     *prerequisiteGate
+	gate      *prerequisiteGate
 
 	mu         sync.Mutex
 	client     *ssh.Client
@@ -73,10 +77,10 @@ type tunnel struct {
 // The first dial is synchronous on purpose: a bad password or an unaccepted
 // host key is the user's own next action, and reporting it as a failed connect
 // is far more useful than a connection that claims to be coming up forever.
-func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConfig, log *logging.Logger, onState stateSink, onSecurity securitySink, hostKey *verifier, dialConn dialConnFunc, gate *prerequisiteGate) (*tunnel, error) {
+func open(ctx context.Context, profile domain.VPNProfile, configFor configFactory, log *logging.Logger, onState stateSink, onSecurity securitySink, dialConn dialConnFunc, gate *prerequisiteGate) (*tunnel, error) {
 	t := &tunnel{
 		profile:    profile,
-		config:     config,
+		configFor:  configFor,
 		log:        log,
 		onState:    onState,
 		onSecurity: onSecurity,
@@ -85,7 +89,7 @@ func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConf
 		done:       make(chan struct{}),
 	}
 
-	client, err := t.dial(ctx, hostKey)
+	client, err := t.dial(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +115,8 @@ func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConf
 }
 
 func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	policy := t.profile.SSH.Security.Policy
 	if t.onSecurity != nil {
 		t.onSecurity(domain.NegotiatingSecurity(policy))
@@ -132,6 +138,14 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		}
 	}
 
+	base := t.config
+	if t.configFor != nil {
+		var err error
+		base, hostKey, err = t.configFor(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	conn, address, err := t.dialConn(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -152,7 +166,18 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 	guard.bind(conn)
 	defer guard.stop()
 
-	config := *t.config
+	config := *base
+	fp := new(atomic.Pointer[string])
+	if verify := config.HostKeyCallback; verify != nil {
+		config.HostKeyCallback = func(host string, addr net.Addr, key ssh.PublicKey) error {
+			if err := verify(host, addr, key); err != nil {
+				return err
+			}
+			hash := ssh.FingerprintSHA256(key)
+			fp.Store(&hash)
+			return nil
+		}
+	}
 	var allowed, partial []string
 	config.AuthCallback = func(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		allowed = c.AllowedMethods
@@ -177,7 +202,7 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		if KindOf(err) != "" {
 			return nil, err
 		}
-		if hint := authMismatchHint(config.User, allowed, partial, err); hint != "" {
+		if hint := AuthMismatchHint(config.User, allowed, partial, err); hint != "" {
 			return nil, fail(FailAuth, fmt.Errorf("authenticate to %s: %s", address, hint))
 		}
 		return nil, fail(FailAuth, fmt.Errorf("authenticate to %s: %w", address, err))
@@ -186,6 +211,13 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 	client := ssh.NewClient(sshConn, channels, requests)
 	meta, ok := sshConn.(ssh.AlgorithmsConnMetadata)
 	if !ok {
+		if err := enforceRequirePQC(policy, ""); err != nil {
+			_ = client.Close()
+			if t.onSecurity != nil {
+				t.onSecurity(securityFailed(policy, domain.SSHKexPolicyRejected, err))
+			}
+			return nil, err
+		}
 		if t.onSecurity != nil {
 			t.onSecurity(securityFailed(policy, domain.SSHKexUnknown, errors.New("negotiated algorithms unavailable")))
 		}
@@ -200,7 +232,12 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		return nil, err
 	}
 	sec := securityFromNegotiated(policy, algos)
+	sec.ClientAuthenticated = true
+	if hash := fp.Load(); hash != nil {
+		sec.VerifiedHostFingerprint = *hash
+	}
 	t.mu.Lock()
+	t.verified = fp
 	t.lastAlgos = algos
 	t.hasAlgos = true
 	t.mu.Unlock()
@@ -278,7 +315,7 @@ func (t *tunnel) keepalive() error {
 	}()
 
 	select {
-		case err := <-result:
+	case err := <-result:
 		t.maybeNotifyRekey(client)
 		return err
 	case <-time.After(keepaliveTimeout):
@@ -308,7 +345,16 @@ func (t *tunnel) maybeNotifyRekey(client *ssh.Client) {
 		t.onSecurity(securityFailed(t.profile.SSH.Security.Policy, domain.SSHKexPolicyRejected, err))
 		return
 	}
-	t.onSecurity(securityFromNegotiated(t.profile.SSH.Security.Policy, algos))
+	sec := securityFromNegotiated(t.profile.SSH.Security.Policy, algos)
+	sec.ClientAuthenticated = true
+	t.mu.Lock()
+	if t.verified != nil {
+		if hash := t.verified.Load(); hash != nil {
+			sec.VerifiedHostFingerprint = *hash
+		}
+	}
+	t.mu.Unlock()
+	t.onSecurity(sec)
 }
 
 // repair redials with backoff until the tunnel is up again or it is closed.

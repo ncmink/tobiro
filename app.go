@@ -19,6 +19,7 @@ import (
 	"tobiro/internal/publish"
 	"tobiro/internal/security"
 	"tobiro/internal/session"
+	"tobiro/internal/sshsession"
 	"tobiro/internal/sshtunnel"
 	"tobiro/internal/store"
 	"tobiro/internal/vpn"
@@ -50,11 +51,12 @@ type App struct {
 	// access routes connect/disconnect to the mechanism a profile uses. The
 	// two managers below stay reachable for the operations only one of them
 	// has: a vendor GUI to open, a tunnel to close on shutdown.
-	access   *access.Router
-	vpn      *vpn.Manager
-	tunnels  *sshtunnel.Manager
-	registry   *vpn.Registry
-	publisher  *publish.Manager
+	access      *access.Router
+	vpn         *vpn.Manager
+	tunnels     *sshtunnel.Manager
+	sshSessions *sshsession.Manager
+	registry    *vpn.Registry
+	publisher   *publish.Manager
 
 	secrets security.SecureCredentialStore
 	store   *store.Store
@@ -71,9 +73,9 @@ type App struct {
 	fillTargetMu        sync.Mutex
 	fillTargetProfileID string
 
-	fillHotkeyMu            sync.Mutex
-	fillHotkeyStop          func()
-	fillHotkeyRegisterErr   string
+	fillHotkeyMu          sync.Mutex
+	fillHotkeyStop        func()
+	fillHotkeyRegisterErr string
 }
 
 // NewApp builds the binding surface from already-wired services.
@@ -84,6 +86,7 @@ func NewApp(
 	router *access.Router,
 	vpnManager *vpn.Manager,
 	tunnels *sshtunnel.Manager,
+	sshSessions *sshsession.Manager,
 	registry *vpn.Registry,
 	publisher *publish.Manager,
 	secrets security.SecureCredentialStore,
@@ -98,6 +101,7 @@ func NewApp(
 		access:      router,
 		vpn:         vpnManager,
 		tunnels:     tunnels,
+		sshSessions: sshSessions,
 		registry:    registry,
 		publisher:   publisher,
 		secrets:     secrets,
@@ -334,8 +338,15 @@ func (a *App) SetDefaultCredential(credentialID string) error {
 // ---------------------------------------------------------------- connecting
 
 // Connect establishes a tunnel using a specific credential UUID.
-func (a *App) Connect(profileID string, credentialID string) (domain.SessionView, error) {
-	sess, err := a.access.Connect(a.ctx, profileID, credentialID)
+func (a *App) Connect(call context.Context, profileID string, credentialID string) (domain.SessionView, error) {
+	ctx := a.ctx
+	if p, err := a.profiles.Get(profileID); err == nil && p.IsSSHSession() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(call)
+		stop := context.AfterFunc(a.ctx, cancel)
+		defer func() { stop(); cancel() }()
+	}
+	sess, err := a.access.Connect(ctx, profileID, credentialID)
 	if err != nil {
 		return sess.View(), a.describe(err)
 	}
@@ -344,6 +355,9 @@ func (a *App) Connect(profileID string, credentialID string) (domain.SessionView
 
 // Disconnect tears down a tunnel.
 func (a *App) Disconnect(profileID string) (domain.SessionView, error) {
+	if p, err := a.profiles.Get(profileID); err == nil && p.IsSSHSession() {
+		return domain.SessionView{}, fmt.Errorf("terminal disconnect requires the active session generation")
+	}
 	sess, err := a.access.Disconnect(a.ctx, profileID)
 	if err != nil {
 		return sess.View(), a.describe(err)
@@ -403,7 +417,14 @@ func (a *App) GetNetworkDiagnosis(profileID string) (domain.NetworkDiagnosis, er
 	if err != nil {
 		return domain.NetworkDiagnosis{}, a.describe(err)
 	}
-	if p.IsSSH() {
+	if p.IsSSHFamily() {
+		if p.IsSSHSession() {
+			return domain.NetworkDiagnosis{
+				Known:   true,
+				Summary: "Interactive SSH session",
+				Detail:  "This connection opens a remote terminal. It does not install routes on this machine.",
+			}, nil
+		}
 		return domain.NetworkDiagnosis{
 			Known:   true,
 			Summary: "This tunnel only lends local ports.",
@@ -428,7 +449,10 @@ func (a *App) RefreshStatus() []domain.SessionView {
 
 // SubmitOTP delivers a one-time code to the waiting connection attempt. The
 // code is consumed in memory and never stored.
-func (a *App) SubmitOTP(requestID string, code string) error {
+func (a *App) SubmitOTP(ctx context.Context, requestID string, code string) error {
+	if err := terminalCaller(ctx); err != nil {
+		return err
+	}
 	return a.bridge.resolveOTP(requestID, code)
 }
 
@@ -482,9 +506,15 @@ func (a *App) ClearLogs() { a.log.Clear() }
 
 func (a *App) buildConnectionView(p domain.VPNProfile) ConnectionView {
 	prefs := a.profiles.Preferences(p.ID)
+	providerLabel := p.Provider.DisplayName()
+	if p.IsSSHSession() {
+		providerLabel = "SSH session"
+	} else if p.IsSSHTunnel() {
+		providerLabel = "SSH tunnel"
+	}
 	view := ConnectionView{
 		Profile:           p,
-		ProviderName:      p.Provider.DisplayName(),
+		ProviderName:      providerLabel,
 		Endpoint:          p.EndpointDisplay(),
 		ManagesOwnAccount: p.Provider.ManagesOwnAccount(),
 		Credentials:       a.credentials.ListForProfile(p.ID),
@@ -502,7 +532,7 @@ func (a *App) buildConnectionView(p domain.VPNProfile) ConnectionView {
 		view.State = s.State
 	}
 
-	if p.IsSSH() {
+	if p.IsSSHFamily() {
 		view.Capabilities = sshCapabilities(p)
 		return view
 	}

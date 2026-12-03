@@ -12,6 +12,8 @@
   "dependencies": {
     "@vueuse/core": "^14.4.0",
     "@wailsio/runtime": "latest",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
     "pinia": "^4.0.3",
     "vue": "^3.5.0",
     "vue-router": "^5.2.0"

@@ -20,6 +20,7 @@ import (
 // exactly the failure this code exists to prevent, and the only way to see it
 // is to watch the sequence.
 type rig struct {
+	mu       sync.Mutex
 	profiles map[string]domain.VPNProfile
 	states   map[string]domain.ConnectionState
 	accounts map[string]string
@@ -84,6 +85,8 @@ func (r *rig) Preferences(profileID string) domain.ProfilePreferences {
 }
 
 func (r *rig) State(profileID string) domain.ConnectionState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if state, ok := r.states[profileID]; ok {
 		return state
 	}
@@ -108,20 +111,28 @@ type mechanism struct {
 
 func (m mechanism) CanDisconnect(context.Context, domain.VPNProfile) bool { return true }
 
-func (m mechanism) Connect(_ context.Context, profileID, credentialID string) (domain.VPNSession, error) {
+func (m mechanism) Connect(ctx context.Context, profileID, credentialID string) (domain.VPNSession, error) {
 	r := m.rig
 	if block := r.connectBlock[profileID]; block != nil {
-		<-block
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return domain.VPNSession{}, ctx.Err()
+		}
 	}
 	if mu := r.connectOnce[profileID]; mu != nil {
 		mu.Lock()
 		defer mu.Unlock()
 	}
 	if err := r.refuse[profileID]; err != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
 		r.log = append(r.log, fmt.Sprintf("%s refused %s", m.name, profileID))
 		r.states[profileID] = domain.StateFailed
 		return domain.VPNSession{}, err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.log = append(r.log, fmt.Sprintf("%s connected %s as %s", m.name, profileID, credentialID))
 	r.states[profileID] = domain.StateConnected
 	return domain.VPNSession{ProfileID: profileID, CredentialID: credentialID, State: domain.StateConnected}, nil
@@ -129,6 +140,8 @@ func (m mechanism) Connect(_ context.Context, profileID, credentialID string) (d
 
 func (m mechanism) Disconnect(_ context.Context, profileID string) (domain.VPNSession, error) {
 	r := m.rig
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.log = append(r.log, fmt.Sprintf("%s disconnected %s", m.name, profileID))
 	r.states[profileID] = domain.StateDisconnected
 	return domain.VPNSession{ProfileID: profileID, State: domain.StateDisconnected}, nil
@@ -136,6 +149,49 @@ func (m mechanism) Disconnect(_ context.Context, profileID string) (domain.VPNSe
 
 func (m mechanism) RefreshStatus(context.Context, domain.VPNProfile) {}
 func (m mechanism) RefreshAll(context.Context)                       {}
+
+func TestCancelOneChildKeepsSharedStartup(t *testing.T) {
+	r := newRig(t)
+	r.vpn("parent", "")
+	r.tunnel("one", "parent")
+	r.tunnel("two", "parent")
+	gate := make(chan struct{})
+	r.connectBlock["parent"] = gate
+	run := func(ctx context.Context, id string) <-chan error {
+		done := make(chan error, 1)
+		go func() { _, err := r.router.Connect(ctx, id, "test"); done <- err }()
+		return done
+	}
+	wait := func(n int) {
+		t.Helper()
+		until := time.Now().Add(time.Second)
+		for time.Now().Before(until) {
+			r.router.mu.Lock()
+			f := r.router.flights["parent"]
+			ok := f != nil && f.waiters == n
+			r.router.mu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("prerequisite waiters", n)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	one := run(ctx, "one")
+	wait(1)
+	two := run(t.Context(), "two")
+	wait(2)
+	cancel()
+	if err := <-one; err == nil {
+		t.Fatal("cancelled child connected")
+	}
+	close(gate)
+	if err := <-two; err != nil {
+		t.Fatal("sibling lost prerequisite:", err)
+	}
+}
 
 func TestATunnelBringsUpTheVPNItSitsBehindFirst(t *testing.T) {
 	r := newRig(t)

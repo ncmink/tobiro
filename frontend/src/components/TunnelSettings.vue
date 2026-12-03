@@ -12,9 +12,12 @@ import {
   validateCustomKexLines,
   type SshPolicyId,
 } from '@/lib/sshSecurity'
+import { isSSHSession } from '@/lib/sshKind'
 import { errorMessage } from '@/lib/state'
 
 const props = defineProps<{ connection: main.ConnectionView }>()
+
+const isSession = computed(() => isSSHSession(props.connection.profile.kind))
 
 const emit = defineEmits<{ save: [input: domain.TunnelInput] }>()
 
@@ -189,10 +192,21 @@ function submit() {
   error.value = ''
   note.value = ''
 
-  for (const row of form.forwards) {
-    if (!Number(row.localPort) || !Number(row.remotePort)) {
-      error.value = 'Every forwarded port needs a port on this machine and one on the far side.'
-      return
+  if (!form.host.trim()) {
+    error.value = 'Enter the SSH server address (host or IP).'
+    return
+  }
+  if (!form.user.trim()) {
+    error.value = 'Enter the SSH username for this connection.'
+    return
+  }
+
+  if (!isSession.value) {
+    for (const row of form.forwards) {
+      if (!Number(row.localPort) || !Number(row.remotePort)) {
+        error.value = 'Every forwarded port needs a port on this machine and one on the far side.'
+        return
+      }
     }
   }
 
@@ -219,7 +233,9 @@ function submit() {
       ssh: {
         user: form.user.trim(),
         security,
-        forwards: form.forwards.map((row) => ({
+        forwards: isSession.value
+          ? []
+          : form.forwards.map((row) => ({
           name: row.name.trim(),
           localPort: Number(row.localPort),
           remoteHost: row.remoteHost.trim() || 'localhost',
@@ -246,9 +262,13 @@ defineExpose({
 <template>
   <section class="rounded-2xl border border-line bg-surface-1">
     <header class="border-b border-line px-6 py-4">
-      <h2 class="text-base font-semibold text-ink">Server &amp; ports</h2>
+      <h2 class="text-base font-semibold text-ink">{{ isSession ? 'SSH server' : 'Server & ports' }}</h2>
       <p class="mt-0.5 text-xs leading-relaxed text-ink-muted">
-        Configure the SSH destination and saved port mappings. Changes apply on the next connection.
+        {{
+          isSession
+            ? 'Configure the SSH destination and security options. Changes apply on the next connection.'
+            : 'Configure the SSH destination and saved port mappings. Changes apply on the next connection.'
+        }}
       </p>
     </header>
 
@@ -320,7 +340,7 @@ defineExpose({
         </p>
       </div>
 
-      <div>
+      <div v-if="!isSession">
         <div class="mb-1.5 flex items-center justify-between">
           <span class="text-sm font-medium text-ink">Saved port mappings</span>
           <div class="flex gap-2">

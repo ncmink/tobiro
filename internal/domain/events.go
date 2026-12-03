@@ -45,7 +45,26 @@ const (
 	EventCertificateRequired         = "auth:certificate_required"
 	EventPasswordExpired             = "auth:password_expired"
 	EventConnectionFailed            = "connection:failed"
+
+	EventSSHTerminalOutput = "ssh:terminal_output"
+	EventSSHTerminalClosed = "ssh:terminal_closed"
 )
+
+// SSHTerminalOutput carries base64-encoded terminal bytes (untrusted).
+type SSHTerminalOutput struct {
+	SessionID  string `json:"sessionId"`
+	Generation uint64 `json:"generation"`
+	Sequence   uint64 `json:"sequence"`
+	ProfileID  string `json:"profileId"`
+	Data       string `json:"data"`
+}
+
+// SSHTerminalClosed signals the remote shell ended.
+type SSHTerminalClosed struct {
+	SessionID  string `json:"sessionId"`
+	Generation uint64 `json:"generation"`
+	ProfileID  string `json:"profileId"`
+}
 
 // InteractionRequest asks the UI for a transient value during authentication.
 //
@@ -62,6 +81,7 @@ type InteractionRequest struct {
 
 const (
 	InteractionOTP         = "otp"
+	InteractionSSHKeyboard = "ssh_keyboard_interactive"
 	InteractionBrowser     = "browser"
 	InteractionCertificate = "certificate"
 )
@@ -86,6 +106,8 @@ type HostKeyRequest struct {
 // the connection has already been refused; replacing the key is a separate,
 // explicit action bound to the exact fingerprint the user looked at.
 type HostKeyChange struct {
+	SessionID   string            `json:"sessionId"`
+	Generation  uint64            `json:"generation"`
 	ProfileID   string            `json:"profileId"`
 	Host        string            `json:"host"`
 	Algorithm   string            `json:"algorithm"`

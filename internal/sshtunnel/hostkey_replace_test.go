@@ -23,12 +23,11 @@ func (r *rig) trustAnotherKey(t *testing.T, extra string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(r.home, ".ssh")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(r.knownHosts), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	stale := knownhosts.Line([]string{knownhosts.Normalize(r.server.Addr())}, signer.PublicKey())
-	path := filepath.Join(dir, "known_hosts")
+	path := r.knownHosts
 	if err := os.WriteFile(path, []byte(extra+stale+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +55,14 @@ func TestChangedHostKeyCanBeReviewedAndReplaced(t *testing.T) {
 		t.Fatalf("previous = %+v, want %s", change.Previous, staleFingerprint)
 	}
 
-	if err := r.manager.ReplaceHostKey("p1", staleFingerprint); err == nil {
+	if err := r.manager.ReplaceHostKey("p1", staleFingerprint, change.SessionID, change.Generation); err == nil {
 		t.Fatal("replacing with a fingerprint other than the reviewed one must fail")
 	}
-	if err := r.manager.ReplaceHostKey("p1", change.Fingerprint); err != nil {
+	if err := r.manager.ReplaceHostKey("p1", change.Fingerprint, change.SessionID, change.Generation); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
 
-	path := filepath.Join(r.home, ".ssh", "known_hosts")
+	path := r.knownHosts
 	backup, err := os.ReadFile(path + ".old")
 	if err != nil {
 		t.Fatalf("backup missing: %v", err)
@@ -104,11 +103,11 @@ func TestReplaceHostKeyRefusesAnEditedFile(t *testing.T) {
 	}
 	change, _ := r.manager.ChangedHostKey("p1")
 
-	path := filepath.Join(r.home, ".ssh", "known_hosts")
+	path := r.knownHosts
 	if err := os.WriteFile(path, []byte("# edited by hand\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.manager.ReplaceHostKey("p1", change.Fingerprint); err == nil {
+	if err := r.manager.ReplaceHostKey("p1", change.Fingerprint, change.SessionID, change.Generation); err == nil {
 		t.Fatal("expected replace to refuse a file that changed after the refusal")
 	}
 	got, _ := os.ReadFile(path)

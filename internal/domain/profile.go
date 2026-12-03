@@ -85,8 +85,17 @@ type VPNProfile struct {
 // AccessKind reads the profile's kind, treating a missing one as VPN.
 func (p VPNProfile) AccessKind() AccessKind { return p.Kind.Normalise() }
 
-// IsSSH reports whether this profile is an SSH tunnel.
-func (p VPNProfile) IsSSH() bool { return p.AccessKind() == KindSSH }
+// IsSSH reports whether this profile is an SSH tunnel (port forwarding).
+func (p VPNProfile) IsSSH() bool { return p.AccessKind().IsSSHTunnel() }
+
+// IsSSHFamily reports tunnel or interactive SSH session profiles.
+func (p VPNProfile) IsSSHFamily() bool { return p.AccessKind().IsSSHFamily() }
+
+// IsSSHSession reports an interactive SSH session profile.
+func (p VPNProfile) IsSSHSession() bool { return p.AccessKind().IsSSHSession() }
+
+// IsSSHTunnel reports an SSH tunnel profile.
+func (p VPNProfile) IsSSHTunnel() bool { return p.AccessKind().IsSSHTunnel() }
 
 // Prerequisites lists connections that must be up before this one, in order.
 func (p VPNProfile) Prerequisites() []string {
@@ -107,10 +116,13 @@ func (p VPNProfile) Prerequisites() []string {
 // in on the connection's own page — and port forwards are optional at connect
 // time (a session with no -L still reaches the server).
 func (p VPNProfile) ReadyToConnect() error {
-	if !p.IsSSH() {
+	if !p.IsSSHFamily() {
 		return nil
 	}
 	if strings.TrimSpace(p.Host) == "" {
+		if p.IsSSHSession() {
+			return errors.New("this session has no SSH server yet — add one under Settings")
+		}
 		return errors.New("this tunnel has no SSH server yet — add one under SSH tunnel")
 	}
 	return p.SSH.Validate()
@@ -131,7 +143,7 @@ func (p VPNProfile) Endpoint() string {
 // server list have no gateway address, so the provider's stand-in label is
 // shown in its place.
 func (p VPNProfile) EndpointDisplay() string {
-	if p.IsSSH() {
+	if p.IsSSHFamily() {
 		if user := strings.TrimSpace(p.SSH.User); user != "" {
 			return user + "@" + p.Endpoint()
 		}
@@ -161,7 +173,7 @@ type ProfileInput struct {
 	Requires string `json:"requires"`
 	JumpHost string `json:"jumpHost"`
 
-	// SSH is ignored unless Kind is KindSSH.
+	// SSH is ignored unless Kind is an SSH family kind.
 	SSH SSHSettings `json:"ssh"`
 
 	Tags []Tag `json:"tags"`
@@ -178,9 +190,7 @@ func (in ProfileInput) Normalise() ProfileInput {
 	in.JumpHost = strings.TrimSpace(in.JumpHost)
 	in.Kind = in.Kind.Normalise()
 
-	if in.Kind == KindSSH {
-		// An SSH tunnel has one provider and one usual port, and neither is a
-		// choice worth making the form present.
+	if in.Kind.IsSSHFamily() {
 		in.Provider = ProviderSSH
 		if in.Port == 0 {
 			in.Port = DefaultSSHPort
@@ -219,7 +229,7 @@ func (in ProfileInput) Validate() error {
 		return err
 	}
 
-	if in.Kind == KindSSH {
+	if in.Kind.IsSSHFamily() {
 		return in.validateSSH()
 	}
 	return in.validateVPN()

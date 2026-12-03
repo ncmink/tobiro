@@ -77,6 +77,7 @@ func (s ConnectionState) IsActive() bool {
 // It records which credential UUID is in use, so the app can say "SMOI is
 // connected using Work" without ever treating the username as the identity.
 type VPNSession struct {
+	Generation uint64 `json:"generation,omitempty"`
 	ID           string `json:"id"`
 	ProfileID    string `json:"profileId"`
 	CredentialID string `json:"credentialId"`
@@ -130,6 +131,7 @@ func (s VPNSession) DurationSeconds() int {
 // Fields are listed explicitly rather than embedding VPNSession, because the
 // Wails TypeScript model generator does not flatten embedded structs.
 type SessionView struct {
+	Generation uint64 `json:"generation,omitempty"`
 	ID           string `json:"id"`
 	ProfileID    string `json:"profileId"`
 	CredentialID string `json:"credentialId"`
@@ -155,6 +157,7 @@ type SessionView struct {
 // View converts to the frontend representation.
 func (s VPNSession) View() SessionView {
 	return SessionView{
+		Generation: s.Generation,
 		ID:              s.ID,
 		ProfileID:       s.ProfileID,
 		CredentialID:    s.CredentialID,

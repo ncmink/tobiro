@@ -56,6 +56,7 @@ type Manager struct {
 	knownHosts string
 
 	mu         sync.Mutex
+	stopped    bool
 	tunnels    map[string]*tunnel
 	inflight   map[string]context.CancelFunc
 	connectGen map[string]uint64
@@ -92,7 +93,7 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 	if err != nil {
 		return domain.VPNSession{}, err
 	}
-	if !profile.IsSSH() {
+	if !profile.IsSSHTunnel() {
 		return domain.VPNSession{}, fmt.Errorf("connection %q is not an SSH tunnel", profile.Name)
 	}
 	// A tunnel is created before it is configured, so the first thing to
@@ -112,13 +113,20 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		}
 	}
 
+	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return domain.VPNSession{}, errors.New("SSH tunnel manager is shutting down")
+	}
 	sess, err := m.sessions.Start(profileID, credential.ID)
 	if err != nil {
+		m.mu.Unlock()
 		return domain.VPNSession{}, err
 	}
-	_ = sess
 
-	connectCtx, gen, endConnect := m.beginConnect(profileID, ctx)
+	connectCtx, gen, endConnect := m.beginConnect(profileID, domain.WithSSHAttempt(ctx, sess))
+	delete(m.changedKeys, profileID)
+	m.mu.Unlock()
 	defer endConnect()
 
 	// The passphrase or password is registered with the logger for the length
@@ -131,16 +139,41 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 	m.log.Info("Opening SSH tunnel profile=%s endpoint=%s credential=%s",
 		profile.Name, profile.EndpointDisplay(), defaultString(credential.ID, "ssh-agent"))
 
-	verifier := newVerifier(connectCtx, profileID, m.knownHosts, m.prompter, m.log)
-	verifier.onChanged = m.recordHostKeyChange
-	config, err := clientConfig(profile, credential, verifier.callback)
-	if err != nil {
-		return m.fail(profile, err), err
+	configFor := func(dialCtx context.Context) (*ssh.ClientConfig, *verifier, error) {
+		dialCtx = domain.WithSSHAttempt(dialCtx, sess)
+		v := NewVerifier(dialCtx, profileID, m.knownHosts, m.prompter, m.log)
+		v.SetOnChanged(func(change domain.HostKeyChange, key ssh.PublicKey) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.connectGen[profileID] == gen {
+				m.changedKeys[profileID] = pendingHostKey{change, key}
+			}
+		})
+		cfg, err := clientConfig(dialCtx, profile, credential, v.HostKeyCallback(), authPrompter(m.prompter))
+		return cfg, v, err
 	}
 
 	gate := newPrerequisiteGate(profile, m.profiles, m.sessions)
-	t, err := open(connectCtx, profile, config, m.log, m.sink(profileID), m.securitySink(profileID), verifier, m.dialConn(profile), gate)
+	state, security := m.sink(profileID), m.securitySink(profileID)
+	t, err := open(connectCtx, profile, configFor, m.log, func(s domain.ConnectionState, d string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.connectGen[profileID] == gen {
+			state(s, d)
+		}
+	}, func(s domain.SSHConnectionSecurity) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.connectGen[profileID] == gen {
+			security(s)
+		}
+	}, m.dialConn(profile), gate)
 	if err != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.connectGen[profileID] != gen {
+			return domain.VPNSession{ID: sess.ID, Generation: sess.Generation, ProfileID: profileID, State: domain.StateDisconnected}, context.Canceled
+		}
 		if errors.Is(err, context.Canceled) || connectCtx.Err() != nil {
 			return m.cancelled(profileID), fmt.Errorf("the connection attempt was cancelled")
 		}
@@ -148,24 +181,14 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		return m.fail(profile, err), err
 	}
 
-	if !m.connectStillCurrent(profileID, gen) {
-		t.close()
-		return m.cancelled(profileID), fmt.Errorf("the connection attempt was cancelled")
-	}
-
 	m.mu.Lock()
-	if existing, ok := m.tunnels[profileID]; ok {
-		// Nothing should reach here — the session manager refuses a second
-		// connect while one is active — but a stray tunnel would hold ports
-		// nothing could ever release.
+	if m.connectGen[profileID] != gen || m.tunnels[profileID] != nil {
 		m.mu.Unlock()
-		existing.close()
-		m.mu.Lock()
+		t.close()
+		return domain.VPNSession{}, context.Canceled
 	}
 	m.tunnels[profileID] = t
 	delete(m.changedKeys, profileID)
-	m.mu.Unlock()
-
 	forwards := t.forwards()
 	connected, err := m.sessions.TransitionWith(profileID, domain.StateConnected, func(s *domain.VPNSession) {
 		s.AssignedIP = domain.LoopbackAddress
@@ -173,6 +196,7 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		s.Interface = "ssh"
 		s.Forwards = forwards
 	})
+	m.mu.Unlock()
 	if err != nil {
 		m.log.Warn("Tunnel to %s is up but its state could not be recorded: %v", profile.Endpoint(), err)
 		connected, _ = m.sessions.Get(profileID)
@@ -237,7 +261,7 @@ func (m *Manager) Disconnect(ctx context.Context, profileID string) (domain.VPNS
 // the one that matters after a crash or a stale record — a session claiming to
 // be up with no tunnel behind it.
 func (m *Manager) RefreshStatus(_ context.Context, profile domain.VPNProfile) {
-	if !profile.IsSSH() {
+	if !profile.IsSSHTunnel() {
 		return
 	}
 
@@ -274,6 +298,12 @@ func (m *Manager) RefreshAll(ctx context.Context) {
 // bound behind a window the user just closed.
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
+	m.stopped = true
+	for id, cancel := range m.inflight {
+		cancel()
+		m.connectGen[id]++
+		delete(m.inflight, id)
+	}
 	tunnels := m.tunnels
 	m.tunnels = make(map[string]*tunnel)
 	m.mu.Unlock()
@@ -300,6 +330,11 @@ func (m *Manager) dialConn(profile domain.VPNProfile) dialConnFunc {
 		conn, err := client.DialContext(ctx, "tcp", address)
 		return conn, address, err
 	}
+}
+
+// JumpSSHClient exposes the live SSH client for a connected tunnel (jump host).
+func (m *Manager) JumpSSHClient(jumpID string) (*ssh.Client, error) {
+	return m.jumpClient(jumpID)
 }
 
 func (m *Manager) jumpClient(jumpID string) (*ssh.Client, error) {
@@ -365,15 +400,12 @@ func (m *Manager) sink(profileID string) stateSink {
 
 func (m *Manager) beginConnect(profileID string, parent context.Context) (context.Context, uint64, func()) {
 	connectCtx, cancel := context.WithCancel(parent)
-	m.mu.Lock()
 	if previous, ok := m.inflight[profileID]; ok {
 		previous()
 	}
 	m.connectGen[profileID]++
 	gen := m.connectGen[profileID]
 	m.inflight[profileID] = cancel
-	m.mu.Unlock()
-
 	return connectCtx, gen, func() {
 		cancel()
 		m.mu.Lock()

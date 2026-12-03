@@ -19,8 +19,9 @@ import (
 type AccessKind string
 
 const (
-	KindVPN AccessKind = "vpn"
-	KindSSH AccessKind = "ssh"
+	KindVPN        AccessKind = "vpn"
+	KindSSH        AccessKind = "ssh"         // SSH tunnel (port forwarding)
+	KindSSHSession AccessKind = "ssh_session" // interactive SSH terminal
 )
 
 // Normalise reads a missing kind as VPN, which is what every profile written
@@ -35,12 +36,26 @@ func (k AccessKind) Normalise() AccessKind {
 // IsKnownKind reports whether the value is one this build can act on.
 func IsKnownKind(k AccessKind) bool {
 	switch k.Normalise() {
-	case KindVPN, KindSSH:
+	case KindVPN, KindSSH, KindSSHSession:
 		return true
 	default:
 		return false
 	}
 }
+
+// IsSSHFamily reports tunnel or interactive SSH session profiles.
+func (k AccessKind) IsSSHFamily() bool {
+	switch k.Normalise() {
+	case KindSSH, KindSSHSession:
+		return true
+	default:
+		return false
+	}
+}
+
+func (k AccessKind) IsSSHTunnel() bool { return k.Normalise() == KindSSH }
+
+func (k AccessKind) IsSSHSession() bool { return k.Normalise() == KindSSHSession }
 
 // DefaultSSHPort is the port an SSH profile uses when none is given. It is
 // nearly always the only port a restrictive firewall leaves open, which is the
@@ -171,9 +186,9 @@ func validateForwardShapes(forwards []PortForward) error {
 // SSHSettings is everything an SSH profile needs beyond the host and port it
 // shares with every other profile.
 type SSHSettings struct {
-	User     string                `json:"user"`
-	Forwards []PortForward         `json:"forwards"`
-	Security SSHSecuritySettings   `json:"security,omitempty"`
+	User     string              `json:"user"`
+	Forwards []PortForward       `json:"forwards"`
+	Security SSHSecuritySettings `json:"security,omitempty"`
 }
 
 // Validate checks the SSH-specific half of a profile that is ready to be used.

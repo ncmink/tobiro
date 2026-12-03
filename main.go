@@ -21,6 +21,7 @@ import (
 	"tobiro/internal/security"
 	"tobiro/internal/security/keychain"
 	"tobiro/internal/session"
+	"tobiro/internal/sshsession"
 	"tobiro/internal/sshtunnel"
 	"tobiro/internal/store"
 	"tobiro/internal/vpn"
@@ -175,10 +176,22 @@ func buildApp() (*App, error) {
 	vpnManager := vpn.NewManager(registry, profiles, credentials, sessions, logger)
 	vpnManager.SetPrompter(bridge)
 
+	knownHosts, err := store.SSHKnownHostsPath()
+	if err != nil {
+		return nil, fmt.Errorf("resolve SSH trust store: %w", err)
+	}
+
 	tunnels := sshtunnel.NewManager(profiles, credentials, sessions, logger)
 	tunnels.SetPrompter(bridge)
+	tunnels.SetKnownHosts(knownHosts)
 
-	router := access.NewRouter(profiles, sessions, credentials, vpnManager, tunnels)
+	sshSessions := sshsession.NewManager(profiles, credentials, sessions, logger)
+	sshSessions.SetPrompter(bridge)
+	sshSessions.SetKnownHosts(knownHosts)
+	sshSessions.SetJumpProvider(tunnels)
+
+	sshConnector := access.NewSSHConnector(profiles, tunnels, sshSessions)
+	router := access.NewRouter(profiles, sessions, credentials, vpnManager, sshConnector)
 
 	publishedProfiles := publish.NewProfileService(dataStore)
 	publisher := publish.NewManager(publishedProfiles, secrets, logger)
@@ -186,7 +199,7 @@ func buildApp() (*App, error) {
 		return nil, fmt.Errorf("recover publication state: %w", err)
 	}
 
-	return NewApp(profiles, credentials, sessions, router, vpnManager, tunnels, registry, publisher, secrets, dataStore, logger, bridge), nil
+	return NewApp(profiles, credentials, sessions, router, vpnManager, tunnels, sshSessions, registry, publisher, secrets, dataStore, logger, bridge), nil
 }
 
 func resolveSecretStore(logger *logging.Logger) security.SecureCredentialStore {

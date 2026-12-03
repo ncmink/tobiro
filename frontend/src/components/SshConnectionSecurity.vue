@@ -7,6 +7,7 @@ import { policyLabel, policyViewToId, securityPresentation } from '@/lib/sshSecu
 const props = defineProps<{
   security: domain.SSHConnectionSecurity | null | undefined
   state: string
+  interactive?: boolean
   savedPolicy?: domain.SSHSecurityPolicy
 }>()
 
@@ -22,16 +23,22 @@ const negotiatedAt = computed(() => {
 })
 const details = computed(() => {
   const sec = props.security
-  if (!sec || (props.state !== 'connected' && props.state !== 'failed')) return []
+  if ((!sec && !props.interactive) || (props.state !== 'connected' && props.state !== 'failed')) return []
   return [
-    { label: 'Key exchange', value: sec.keyExchange },
-    { label: 'Host authentication (classical)', value: sec.hostKeyAlgorithm },
-    { label: 'Encryption (client → server)', value: sec.cipherClientToServer },
-    { label: 'Encryption (server → client)', value: sec.cipherServerToClient },
-    { label: 'MAC (client → server)', value: sec.macClientToServer },
-    { label: 'MAC (server → client)', value: sec.macServerToClient },
-    { label: 'Negotiated at', value: negotiatedAt.value },
-  ].filter((row) => row.value)
+    { label: 'Key exchange', value: sec?.keyExchange },
+      { label: 'Host verification', value: sec?.verifiedHostFingerprint ? 'Verified' : 'Unknown' },
+      { label: 'Verified host key (SHA256)', value: sec?.verifiedHostFingerprint || 'Unknown' },
+      { label: 'Client authentication', value: sec?.clientAuthenticated ? 'Authenticated' : 'Unknown' },
+      // The embedded client's callback runs before each attempt, not on final success.
+      { label: 'Client authentication method', value: 'Unknown' },
+    ...(props.interactive ? [{ label: 'Remote shell startup', value: props.state === 'connected' ? 'Started' : 'Unknown' }] : []),
+    { label: props.interactive ? 'Host authentication algorithm' : 'Host authentication (classical)', value: sec?.hostKeyAlgorithm },
+    { label: 'Encryption (client → server)', value: sec?.cipherClientToServer },
+    { label: 'Encryption (server → client)', value: sec?.cipherServerToClient },
+    { label: 'MAC (client → server)', value: sec?.macClientToServer },
+    { label: 'MAC (server → client)', value: sec?.macServerToClient },
+    { label: props.interactive ? 'Initial negotiation observed at' : 'Last negotiation observed at', value: negotiatedAt.value },
+  ].filter((row) => props.interactive || row.value)
 })
 
 const toneClass = computed(() => {
@@ -50,16 +57,17 @@ const toneClass = computed(() => {
 
 <template>
   <section
-    class="mt-4 rounded-xl border border-line bg-surface-2 px-4 py-3"
+    class="ssh-security-card mt-4 rounded-xl border border-line bg-surface-2 px-4 py-3"
+    :data-tone="presentation.tone"
     aria-label="Connection security"
   >
-    <div class="flex flex-wrap items-start justify-between gap-3">
+    <div class="ssh-security-card__header flex flex-wrap items-start justify-between gap-3">
       <h3 class="text-sm font-semibold text-ink">Connection security</h3>
       <span
-        class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+        class="ssh-security-card__status inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold"
         :class="toneClass"
       >
-        {{ presentation.label }}
+        {{ interactive && security?.status === 'pqc_hybrid' && state === 'connected' ? 'Hybrid post-quantum key exchange' : presentation.label }}
       </span>
     </div>
     <p class="mt-1 text-sm leading-relaxed text-ink-muted">{{ presentation.hint }}</p>
@@ -78,16 +86,66 @@ const toneClass = computed(() => {
       Reconnect to use your saved policy: {{ policyLabel(savedPolicy) }}.
     </p>
 
-    <details v-if="details.length" class="mt-3 border-t border-line pt-2">
+    <details v-if="details.length" class="ssh-security-card__details mt-3 border-t border-line pt-2">
       <summary class="no-drag cursor-pointer py-1 text-xs font-medium text-ink focus-visible:outline-2 focus-visible:outline-brand">
         Technical details
       </summary>
       <dl class="mt-2 grid gap-3 break-words text-sm sm:grid-cols-2">
         <div v-for="row in details" :key="row.label" class="min-w-0">
           <dt class="text-xs text-ink-faint">{{ row.label }}</dt>
-          <dd class="mt-0.5 font-mono text-xs text-ink">{{ row.value }}</dd>
+          <dd class="mt-0.5 break-all font-mono text-xs text-ink">{{ row.value || 'Unknown' }}</dd>
         </div>
       </dl>
     </details>
   </section>
 </template>
+
+<style scoped>
+:global(:root:not([data-theme='light']) .ssh-security-card) {
+  --ssh-status: #c1c3d4;
+  background-color: #181920;
+  border-color: #3a3b49;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card[data-tone='ok']) {
+  --ssh-status: #86efac;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card[data-tone='warn']) {
+  --ssh-status: #f5ce85;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card[data-tone='bad']) {
+  --ssh-status: #fda4af;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card__header) {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card__status) {
+  gap: 0.375rem;
+  color: var(--ssh-status);
+  background-color: color-mix(in srgb, var(--ssh-status) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ssh-status) 35%, transparent);
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card__status::before) {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card__details > summary) {
+  color: #c1c3d4;
+}
+
+:global(:root:not([data-theme='light']) .ssh-security-card__details > summary:hover) {
+  color: var(--color-ink);
+}
+</style>

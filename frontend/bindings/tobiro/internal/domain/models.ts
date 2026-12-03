@@ -17,7 +17,16 @@ export enum AccessKind {
     $zero = "",
 
     KindVPN = "vpn",
+
+    /**
+     * SSH tunnel (port forwarding)
+     */
     KindSSH = "ssh",
+
+    /**
+     * interactive SSH terminal
+     */
+    KindSSHSession = "ssh_session",
 };
 
 /**
@@ -253,6 +262,8 @@ export interface GroupView {
  * explicit action bound to the exact fingerprint the user looked at.
  */
 export interface HostKeyChange {
+    "sessionId": string;
+    "generation": number;
     "profileId": string;
     "host": string;
     "algorithm": string;
@@ -356,7 +367,7 @@ export interface ProfileInput {
     "jumpHost": string;
 
     /**
-     * SSH is ignored unless Kind is KindSSH.
+     * SSH is ignored unless Kind is an SSH family kind.
      */
     "ssh": SSHSettings;
     "tags": Tag[] | null;
@@ -467,6 +478,9 @@ export interface SSHConnectionSecurity {
     "policy": SSHSecurityPolicy;
     "keyExchange"?: string;
     "hostKeyAlgorithm"?: string;
+    "verifiedHostFingerprint"?: string;
+    "clientAuthenticated"?: boolean;
+    "remoteEndpoint"?: string;
     "cipherClientToServer"?: string;
     "cipherServerToClient"?: string;
     "macClientToServer"?: string;
@@ -533,6 +547,7 @@ export interface SSHSettings {
  * Wails TypeScript model generator does not flatten embedded structs.
  */
 export interface SessionView {
+    "generation"?: number;
     "id": string;
     "profileId": string;
     "credentialId": string;

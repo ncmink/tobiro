@@ -90,7 +90,8 @@ type rig struct {
 	// echo is the address on the far side that the forward reaches.
 	echo string
 
-	home string
+	home        string
+	knownHosts  string
 }
 
 func newRig(t *testing.T, options ...sshtest.Option) *rig {
@@ -136,6 +137,8 @@ func newRig(t *testing.T, options ...sshtest.Option) *rig {
 	manager := NewManager(store, creds, sessions, testLogger())
 	prompt := newPrompter(true)
 	manager.SetPrompter(prompt)
+	knownHosts := filepath.Join(home, "ssh_known_hosts")
+	manager.SetKnownHosts(knownHosts)
 
 	// Without this, a tunnel left open by a finished test keeps redialling a
 	// server that has gone, for as long as the whole run lasts.
@@ -148,18 +151,17 @@ func newRig(t *testing.T, options ...sshtest.Option) *rig {
 		profiles: store,
 		prompter: prompt,
 		echo:     backend.Addr().String(),
-		home:     home,
+		home:       home,
+		knownHosts: knownHosts,
 	}
 }
 
 func (r *rig) trustTheServer(t *testing.T) {
 	t.Helper()
-	dir := filepath.Join(r.home, ".ssh")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("make .ssh: %v", err)
+	if err := os.MkdirAll(filepath.Dir(r.knownHosts), 0o700); err != nil {
+		t.Fatalf("make trust dir: %v", err)
 	}
-	path := filepath.Join(dir, "known_hosts")
-	if err := os.WriteFile(path, []byte(r.server.KnownHostsLine()), 0o600); err != nil {
+	if err := os.WriteFile(r.knownHosts, []byte(r.server.KnownHostsLine()), 0o600); err != nil {
 		t.Fatalf("write known_hosts: %v", err)
 	}
 }
@@ -328,7 +330,7 @@ func TestAnUnknownHostIsPutToTheUser(t *testing.T) {
 
 	// Accepting it once is accepting it for good, the way the ssh command line
 	// behaves — otherwise the dialog becomes something to click through.
-	recorded, err := os.ReadFile(filepath.Join(r.home, ".ssh", "known_hosts"))
+	recorded, err := os.ReadFile(r.knownHosts)
 	if err != nil {
 		t.Fatalf("read known_hosts: %v", err)
 	}

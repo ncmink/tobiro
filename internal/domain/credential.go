@@ -66,9 +66,9 @@ func (m AuthMethodInfo) AppliesTo(kind AccessKind) bool {
 // not implemented yet are still enumerated so the UI can show them as coming
 // soon rather than the model having to change later.
 func SupportedAuthMethods() []AuthMethodInfo {
-	both := []AccessKind{KindVPN, KindSSH}
+	both := []AccessKind{KindVPN, KindSSH, KindSSHSession}
 	vpnOnly := []AccessKind{KindVPN}
-	sshOnly := []AccessKind{KindSSH}
+	sshOnly := []AccessKind{KindSSH, KindSSHSession}
 
 	return []AuthMethodInfo{
 		{ID: AuthPassword, DisplayName: "Username + Password", NeedsSecret: true, Implemented: true,

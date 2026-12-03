@@ -82,8 +82,10 @@ type Router struct {
 }
 
 type connectFlight struct {
-	done chan struct{}
-	err  error
+	done    chan struct{}
+	err     error
+	waiters int
+	cancel  context.CancelFunc
 }
 
 // NewRouter wires the router to both mechanisms.
@@ -105,7 +107,9 @@ func (r *Router) Connect(ctx context.Context, profileID, credentialID string) (d
 	if err != nil {
 		return domain.VPNSession{}, err
 	}
-	if err := r.raise(ctx, profile, 0); err != nil {
+	depCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if err := r.raise(depCtx, profile, 0); err != nil {
 		return domain.VPNSession{}, err
 	}
 	return r.connectorFor(profile).Connect(ctx, profileID, credentialID)
@@ -158,49 +162,63 @@ func (r *Router) ensureConnected(ctx context.Context, needed domain.VPNProfile, 
 
 	r.mu.Lock()
 	if existing, ok := r.flights[needed.ID]; ok {
+		existing.waiters++
 		r.mu.Unlock()
-		select {
-		case <-existing.done:
-			return existing.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return r.awaitFlight(ctx, existing)
 	}
 
-	flight := &connectFlight{done: make(chan struct{})}
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	flight := &connectFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
 	r.flights[needed.ID] = flight
 	r.mu.Unlock()
 
-	credentialID := r.credentials.SelectDefault(needed.ID, r.profiles.Preferences(needed.ID).LastCredentialID)
-	var err error
-	if _, connectErr := r.connectorFor(needed).Connect(ctx, needed.ID, credentialID); connectErr != nil {
-		err = fmt.Errorf("%q needs %q first, and that could not be brought up: %w", childName, needed.Name, connectErr)
-	} else {
-		err = nil
+	go func() {
+		defer cancel()
+		credentialID := r.credentials.SelectDefault(needed.ID, r.profiles.Preferences(needed.ID).LastCredentialID)
+		var err error
+		if _, connectErr := r.connectorFor(needed).Connect(work, needed.ID, credentialID); connectErr != nil {
+			err = fmt.Errorf("%q needs %q first, and that could not be brought up: %w", childName, needed.Name, connectErr)
+		} else {
+			err = nil
+		}
+
+		flight.err = err
+		close(flight.done)
+
+		r.mu.Lock()
+		delete(r.flights, needed.ID)
+		r.mu.Unlock()
+	}()
+	return r.awaitFlight(ctx, flight)
+}
+func (r *Router) awaitFlight(ctx context.Context, f *connectFlight) error {
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		f.waiters--
+		if f.waiters == 0 {
+			f.cancel()
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-f.done:
+		return f.err
 	}
-
-	flight.err = err
-	close(flight.done)
-
-	r.mu.Lock()
-	delete(r.flights, needed.ID)
-	r.mu.Unlock()
-	return err
 }
 
 func (r *Router) waitFlight(ctx context.Context, profileID string) bool {
 	r.mu.Lock()
 	flight, ok := r.flights[profileID]
+	if ok {
+		flight.waiters++
+	}
 	r.mu.Unlock()
 	if !ok {
 		return false
 	}
-	select {
-	case <-flight.done:
-		return true
-	case <-ctx.Done():
-		return false
-	}
+	return r.awaitFlight(ctx, flight) == nil
 }
 
 // Disconnect tears one down, and with it anything that was only reachable
@@ -294,7 +312,7 @@ func (r *Router) For(profileID string) (Connector, error) {
 }
 
 func (r *Router) connectorFor(profile domain.VPNProfile) Connector {
-	if profile.IsSSH() {
+	if profile.IsSSHFamily() {
 		return r.ssh
 	}
 	return r.vpn

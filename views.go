@@ -168,10 +168,12 @@ type FillPermissionsView struct {
 
 // OTPRequestView is pushed to the UI when authentication pauses for a code.
 type OTPRequestView struct {
-	RequestID string `json:"requestId"`
-	ProfileID string `json:"profileId"`
-	Prompt    string `json:"prompt"`
-	Message   string `json:"message"`
+	SessionID  string `json:"sessionId,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	RequestID  string `json:"requestId"`
+	ProfileID  string `json:"profileId"`
+	Prompt     string `json:"prompt"`
+	Message    string `json:"message"`
 }
 
 // HostKeyRequestView is pushed to the UI when an SSH server nobody on this
@@ -181,6 +183,8 @@ type OTPRequestView struct {
 // against what the server's owner told them, and the only thing that
 // distinguishes the right server from something answering in its place.
 type HostKeyRequestView struct {
+	SessionID   string `json:"sessionId,omitempty"`
+	Generation  uint64 `json:"generation,omitempty"`
 	RequestID   string `json:"requestId"`
 	ProfileID   string `json:"profileId"`
 	Host        string `json:"host"`

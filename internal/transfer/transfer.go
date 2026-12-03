@@ -115,8 +115,11 @@ func Build(profiles []domain.VPNProfile, accountsOf func(profileID string) []dom
 		if p.JumpHost != "" {
 			doc.Version = Version
 		}
-		if p.IsSSH() {
-			conn.Kind = string(domain.KindSSH)
+		if p.IsSSHFamily() {
+			conn.Kind = string(p.Kind)
+			if conn.Kind == "" {
+				conn.Kind = string(domain.KindSSH)
+			}
 			conn.SSHUser = p.SSH.User
 			sec := p.SSH.Security.Normalise()
 			if sec.Policy != domain.SSHPolicyAutomatic {

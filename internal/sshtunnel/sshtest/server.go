@@ -30,8 +30,10 @@ type Server struct {
 
 	// Password, when set, is the only one accepted. Empty accepts any login,
 	// which is what a test wanting to reach the forwarding code wants.
-	password string
-	kexAlgos []string
+	password    string
+	kexAlgos    []string
+	interactive bool
+	stall       string
 
 	mu   sync.Mutex
 	live map[net.Conn]struct{}
@@ -43,6 +45,12 @@ type Server struct {
 
 // Option configures a server before it starts.
 type Option func(*Server)
+
+// Interactive enables a loopback PTY fixture. A named stage can withhold
+// its reply until the fixture closes, to exercise client cancellation.
+func Interactive(stall string) Option {
+	return func(s *Server) { s.interactive = true; s.stall = stall }
+}
 
 // RequirePassword makes the server reject any other password, so a test can
 // prove the credential actually reached the handshake.
@@ -73,6 +81,9 @@ func Start(options ...Option) (*Server, error) {
 	server.config = &ssh.ServerConfig{
 		Config: ssh.Config{KeyExchanges: server.kexAlgos},
 		PasswordCallback: func(_ ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if server.stall == "auth" {
+				<-server.done
+			}
 			if server.password != "" && string(password) != server.password {
 				return nil, fmt.Errorf("wrong password")
 			}
@@ -179,12 +190,33 @@ func (s *Server) serve(conn net.Conn) {
 	go ssh.DiscardRequests(requests)
 
 	for channel := range channels {
+		if channel.ChannelType() == "session" && s.interactive {
+			go func(req ssh.NewChannel) {
+				ch, rs, err := req.Accept()
+				if err != nil {
+					return
+				}
+				defer ch.Close()
+				for r := range rs {
+					if r.Type == s.stall {
+						continue
+					}
+					if r.WantReply {
+						_ = r.Reply(true, nil)
+					}
+					if r.Type == "shell" {
+						_, _ = io.WriteString(ch, "ready\r\n")
+					}
+				}
+			}(channel)
+			continue
+		}
 		if channel.ChannelType() != "direct-tcpip" {
 			_ = channel.Reject(ssh.UnknownChannelType, "only port forwarding is served here")
 			continue
 		}
 		s.forwardCount.Add(1)
-	go s.forward(channel)
+		go s.forward(channel)
 	}
 }
 

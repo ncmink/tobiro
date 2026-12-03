@@ -9,6 +9,7 @@ import ProviderIcon from '@/components/ProviderIcon.vue'
 import { descendants, type ChainNode } from '@/lib/chain'
 import { canConnect, connectionCredentials, formatDuration, isActive, stateStyle } from '@/lib/state'
 import { canFillNativeLogin } from '@/lib/nativeFill'
+import { isSSHFamily, isSSHSession, isSSHTunnel } from '@/lib/sshKind'
 import { normaliseStoredTags } from '@/lib/tags'
 import { useConnectionsStore } from '@/stores/connections'
 import { useFillShortcutStore } from '@/stores/fillShortcut'
@@ -49,7 +50,14 @@ const error = computed(() => sessions.errorFor(profileId.value))
 
 const endpoint = computed(() => props.connection.endpoint)
 
-const isSSH = computed(() => props.connection.profile.kind === 'ssh')
+const isSSH = computed(() => isSSHFamily(props.connection.profile.kind))
+const isTunnel = computed(() => isSSHTunnel(props.connection.profile.kind))
+const isSession = computed(() => isSSHSession(props.connection.profile.kind))
+const sshKindLabel = computed(() => {
+  if (isSession.value) return 'SSH session'
+  if (isTunnel.value) return 'SSH tunnel'
+  return ''
+})
 const forwards = computed(() => session.value?.forwards ?? [])
 
 /**
@@ -67,8 +75,8 @@ const showThrough = computed(() => !props.nested && missingParent.value && Boole
 const childNodes = computed(() => props.node?.children ?? [])
 const childHeading = computed(() => {
   if (childNodes.value.length === 0) return ''
-  const allSSH = childNodes.value.every((child) => child.item.profile.kind === 'ssh')
-  return allSSH ? 'SSH tunnels' : 'Dependents'
+  const allTunnels = childNodes.value.every((child) => isSSHTunnel(child.item.profile.kind))
+  return allTunnels ? 'SSH tunnels' : 'Dependents'
 })
 const childrenCollapsed = computed(() => connectionsStore.isChildrenCollapsed(profileId.value))
 const childErrorsCount = computed(() =>
@@ -205,7 +213,7 @@ function openMenu(event: MouseEvent) {
           />
         </div>
         <div class="mt-1 flex items-center gap-1.5 text-xs text-ink-muted">
-          <span v-if="!nested" class="shrink-0">{{ isSSH ? 'SSH tunnel' : connection.providerName }}</span>
+          <span v-if="!nested" class="shrink-0">{{ sshKindLabel || connection.providerName }}</span>
           <span v-if="!nested && endpoint" class="text-ink-faint" aria-hidden="true">&middot;</span>
           <span v-if="endpoint" :title="endpoint" class="truncate font-mono text-[11px] text-ink-faint">{{ endpoint }}</span>
         </div>
@@ -293,11 +301,12 @@ function openMenu(event: MouseEvent) {
 
     <dl v-if="state === 'connected' && !nested" class="connection-facts">
       <div><dt>Account</dt><dd :title="accountLabel">{{ accountLabel }}</dd></div>
-      <div><dt>{{ isSSH ? 'Listening on' : 'Assigned IP' }}</dt><dd class="font-mono">{{ session?.assignedIp || '—' }}</dd></div>
+      <div v-if="isSession"><dt>Remote SSH endpoint</dt><dd class="font-mono">{{ session?.sshSecurity?.remoteEndpoint || 'Unknown' }}</dd></div>
+      <div v-else><dt>{{ isSSH ? 'Listening on' : 'Assigned IP' }}</dt><dd class="font-mono">{{ session?.assignedIp || '—' }}</dd></div>
       <div><dt>Duration</dt><dd class="font-mono">{{ formatDuration(sessions.durationFor(profileId)) }}</dd></div>
     </dl>
 
-    <div v-if="state === 'connected' && forwards.length" class="mt-3">
+    <div v-if="!isSession && state === 'connected' && forwards.length" class="mt-3">
       <p class="mb-2 text-xs font-medium text-ink-muted">Local ports <span class="font-normal">· click to copy</span></p>
       <ForwardList :forwards="forwards" :server="connection.profile.host" compact />
     </div>

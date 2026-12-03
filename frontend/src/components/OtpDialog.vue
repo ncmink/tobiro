@@ -38,11 +38,11 @@ async function cancel() {
       <input
         ref="field"
         v-model="code"
-        type="text"
-        inputmode="numeric"
-        autocomplete="one-time-code"
-        placeholder="000000"
-        maxlength="12"
+        :type="sessions.otpRequest.sessionId ? 'password' : 'text'"
+        :inputmode="sessions.otpRequest.sessionId ? 'text' : 'numeric'"
+        :autocomplete="sessions.otpRequest.sessionId ? 'off' : 'one-time-code'"
+        :placeholder="sessions.otpRequest.sessionId ? 'Response' : '000000'"
+        :maxlength="sessions.otpRequest.sessionId ? 512 : 12"
         class="w-full rounded-xl border border-line bg-surface-2 px-4 py-3 text-center font-mono text-2xl tracking-[0.4em] text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
       />
       <p class="mt-3 text-xs text-ink-faint">

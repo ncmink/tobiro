@@ -17,6 +17,7 @@ import { useConnectionSharing } from '@/lib/connectionSharing'
 import { connectionId, connectionTreeParentId, descendants, findNode, forest } from '@/lib/chain'
 import { accountToConnectWith, canConnect, errorMessage, isActive } from '@/lib/state'
 import { connectionMatchesSearch } from '@/lib/tags'
+import { isSSHFamily, isSSHSession, isSSHTunnel } from '@/lib/sshKind'
 import { useConnectionsStore } from '@/stores/connections'
 import { useSessionsStore } from '@/stores/sessions'
 
@@ -33,11 +34,16 @@ watch(
     if (typeof q === 'string') search.value = q
   },
 )
-const kindFilter = ref<'all' | 'vpn' | 'ssh'>('all')
+const kindFilter = ref<'all' | 'vpn' | 'ssh' | 'ssh_session'>('all')
 const filterOptions = computed(() => [
   { id: 'all' as const, label: 'All connections', count: store.visibleConnections.length },
-  { id: 'vpn' as const, label: 'VPN clients', count: store.visibleConnections.filter(c => c.profile.kind !== 'ssh').length },
-  { id: 'ssh' as const, label: 'SSH tunnels', count: store.visibleConnections.filter(c => c.profile.kind === 'ssh').length },
+  { id: 'vpn' as const, label: 'VPN clients', count: store.visibleConnections.filter((c) => !isSSHFamily(c.profile.kind)).length },
+  { id: 'ssh' as const, label: 'SSH tunnels', count: store.visibleConnections.filter((c) => isSSHTunnel(c.profile.kind)).length },
+  {
+    id: 'ssh_session' as const,
+    label: 'SSH sessions',
+    count: store.visibleConnections.filter((c) => isSSHSession(c.profile.kind)).length,
+  },
 ])
 function clearFilters() {
   search.value = ''
@@ -67,7 +73,8 @@ const sshConfigTarget = ref<main.ConnectionView | null>(null)
 const filtered = computed(() => {
   const query = search.value.trim()
   const candidates = store.visibleConnections.filter(c =>
-    kindFilter.value === 'all' || (c.profile.kind === 'ssh' ? 'ssh' : 'vpn') === kindFilter.value,
+    kindFilter.value === 'all' ||
+      (isSSHFamily(c.profile.kind) ? c.profile.kind : 'vpn') === kindFilter.value,
   )
   if (!query) return candidates
   return candidates.filter((c) => connectionMatchesSearch(c.profile, c.providerName, query))
@@ -178,6 +185,7 @@ function openAddMenu(event: MouseEvent) {
 const addItems: ContextMenuItem[] = [
   { id: 'vpn', label: 'VPN client' },
   { id: 'ssh', label: 'SSH tunnel' },
+  { id: 'ssh_session', label: 'SSH session' },
 ]
 
 function startAdd(kind: string) {
@@ -191,7 +199,7 @@ async function createConnection(input: domain.ProfileInput) {
     addKind.value = null
     // A tunnel is not finished at this point: its server and port map are set
     // up on its own page, so that is where the next step is.
-    if (created.profile.kind === 'ssh') {
+    if (isSSHFamily(created.profile.kind)) {
       await router.push({ name: 'connection', params: { id: created.profile.id } })
     }
   } catch (err) {
@@ -257,13 +265,13 @@ const menuItems = computed<ContextMenuItem[]>(() => {
   if (capabilities.canOpenNativeClient) {
     items.push({ id: 'native', label: capabilities.nativeClientLabel || 'Open native client' })
   }
-  if (active && target.profile.kind === 'ssh') {
+  if (active && isSSHTunnel(target.profile.kind)) {
     items.push({ id: 'kube', label: 'Open in Biebie Kube', divider: items.length > 0 })
   }
 
   items.push({ id: 'details', label: 'Open details', divider: items.length > 0 })
   items.push({ id: 'edit', label: 'Edit connection…' })
-  if (target.profile.kind !== 'ssh') {
+  if (!isSSHFamily(target.profile.kind)) {
     items.push({ id: 'ssh-config', label: 'Import from SSH config…' })
   }
   if (dependentsOf(target).length > 0) {
@@ -387,13 +395,13 @@ function requestDisconnect(connection: main.ConnectionView) {
     pendingDisconnect.value = connection
     return
   }
-  void sessions.disconnect(connection.profile.id)
+  void sessions.disconnect(connection.profile.id, isSSHSession(connection.profile.kind))
 }
 
 function confirmDisconnectAll() {
   const target = pendingDisconnect.value
   pendingDisconnect.value = null
-  if (target) void sessions.disconnect(target.profile.id)
+  if (target) void sessions.disconnect(target.profile.id, isSSHSession(target.profile.kind))
 }
 
 async function confirmConnect(credentialId: string) {

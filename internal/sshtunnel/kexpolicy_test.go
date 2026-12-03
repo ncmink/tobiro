@@ -9,11 +9,22 @@ import (
 	"tobiro/internal/domain"
 )
 
-func TestKexForPolicyAutomaticNil(t *testing.T) {
+func TestKexForPolicyAutomaticExplicitSecureList(t *testing.T) {
 	supported := ssh.SupportedAlgorithms().KeyExchanges
 	got, err := kexForPolicy(domain.SSHSecuritySettings{Policy: domain.SSHPolicyAutomatic}, supported)
-	if err != nil || got != nil {
-		t.Fatalf("automatic: got %v err %v", got, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("automatic must set an explicit algorithm list")
+	}
+	insecure := ssh.InsecureAlgorithms().KeyExchanges
+	for _, k := range got {
+		for _, bad := range insecure {
+			if k == bad {
+				t.Fatalf("automatic includes insecure %q", k)
+			}
+		}
 	}
 }
 

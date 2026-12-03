@@ -89,7 +89,7 @@ func TestOnlyATunnelHasATunnelToSet(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a VPN to refuse an SSH configuration")
 	}
-	if !strings.Contains(err.Error(), "not an SSH tunnel") {
+	if !strings.Contains(err.Error(), "not an SSH") {
 		t.Fatalf("error = %v", err)
 	}
 }

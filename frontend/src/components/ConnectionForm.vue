@@ -7,6 +7,7 @@ import AppModal from '@/components/AppModal.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import TagEditor from '@/components/TagEditor.vue'
 import { errorMessage } from '@/lib/state'
+import { isSSHFamily, isSSHSession, isSSHTunnel } from '@/lib/sshKind'
 import { normaliseStoredTags } from '@/lib/tags'
 
 const props = defineProps<{
@@ -48,12 +49,20 @@ const form = reactive({
   notes: props.connection?.profile.notes ?? '',
 })
 
-const isSSH = computed(() => form.kind === 'ssh')
+const isSSH = computed(() => isSSHFamily(form.kind))
+const isSession = computed(() => isSSHSession(form.kind))
+const isTunnel = computed(() => isSSHTunnel(form.kind))
 
 /** The kind is no longer a field here, so the heading is what names it. */
 const heading = computed(() => {
-  if (editing.value) return isSSH.value ? 'Edit tunnel details' : 'Edit VPN connection'
-  return isSSH.value ? 'Add an SSH tunnel' : 'Add a VPN connection'
+  if (editing.value) {
+    if (isSession.value) return 'Edit SSH session details'
+    if (isSSH.value) return 'Edit tunnel details'
+    return 'Edit VPN connection'
+  }
+  if (isSession.value) return 'Add an SSH session'
+  if (isSSH.value) return 'Add an SSH tunnel'
+  return 'Add a VPN connection'
 })
 
 /**
@@ -84,7 +93,7 @@ const requirementOptions = computed(() => {
 })
 
 const jumpHostOptions = computed(() =>
-  requirementOptions.value.filter((c) => c.profile.kind === 'ssh'),
+  requirementOptions.value.filter((c) => isSSHTunnel(c.profile.kind)),
 )
 
 // Offer the vendor's usual port when the provider changes on a new connection.
@@ -245,7 +254,7 @@ function submitSSH() {
   saving.value = true
   emit('save', {
     name: form.name.trim(),
-    kind: 'ssh',
+    kind: form.kind || 'ssh',
     group: form.group.trim(),
     requires: form.requires,
     jumpHost: form.jumpHost,
@@ -272,9 +281,11 @@ defineExpose({
   <AppModal
     :title="heading"
     :subtitle="
-      isSSH
-        ? 'Change the name and group here. Server and ports are in Settings; passwords and keys are in Accounts.'
-        : 'Choose the VPN client and how this connection is identified. Login accounts are managed separately.'
+      isSession
+        ? 'Name and routing here. Server and login are under Settings; accounts under Accounts. Open the Terminal tab after connecting.'
+        : isSSH
+          ? 'Change the name and group here. Server and ports are in Settings; passwords and keys are in Accounts.'
+          : 'Choose the VPN client and how this connection is identified. Login accounts are managed separately.'
     "
     @close="emit('close')"
   >
