@@ -101,6 +101,10 @@ type VPNSession struct {
 	// Detail is a short runtime note for reconnects (for example waiting on
 	// another connection). It is not persisted.
 	Detail string `json:"detail"`
+
+	// SSHSecurity is negotiated handshake metadata for SSH tunnels only.
+	// Runtime-only; never persisted.
+	SSHSecurity *SSHConnectionSecurity `json:"sshSecurity,omitempty"`
 }
 
 // DurationSeconds reports how long the tunnel has been up, or 0 if it never
@@ -143,6 +147,8 @@ type SessionView struct {
 	Error      string        `json:"error"`
 	Detail     string        `json:"detail"`
 
+	SSHSecurity *SSHConnectionSecurity `json:"sshSecurity,omitempty"`
+
 	DurationSeconds int `json:"durationSeconds"`
 }
 
@@ -162,6 +168,7 @@ func (s VPNSession) View() SessionView {
 		Forwards:        s.Forwards,
 		Error:           s.Error,
 		Detail:          s.Detail,
+		SSHSecurity:     s.SSHSecurity,
 		DurationSeconds: s.DurationSeconds(),
 	}
 }

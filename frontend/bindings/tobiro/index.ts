@@ -28,6 +28,7 @@ export type {
     PublishedServiceRuntimeView,
     PublishedServiceView,
     RequirementView,
+    SSHCapabilitiesView,
     SSHConfigHostView,
     UpdateSettingsView
 } from "./models.js";

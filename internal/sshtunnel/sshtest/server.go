@@ -31,6 +31,7 @@ type Server struct {
 	// Password, when set, is the only one accepted. Empty accepts any login,
 	// which is what a test wanting to reach the forwarding code wants.
 	password string
+	kexAlgos []string
 
 	mu   sync.Mutex
 	live map[net.Conn]struct{}
@@ -49,6 +50,13 @@ func RequirePassword(password string) Option {
 	return func(s *Server) { s.password = password }
 }
 
+// KeyExchanges sets the server's offered key-exchange algorithms (tests only).
+func KeyExchanges(kex ...string) Option {
+	return func(s *Server) {
+		s.kexAlgos = append([]string(nil), kex...)
+	}
+}
+
 // Start brings up a server on a loopback port of the kernel's choosing.
 func Start(options ...Option) (*Server, error) {
 	server := &Server{live: make(map[net.Conn]struct{}), done: make(chan struct{})}
@@ -63,6 +71,7 @@ func Start(options ...Option) (*Server, error) {
 	server.hostKey = signer.PublicKey()
 
 	server.config = &ssh.ServerConfig{
+		Config: ssh.Config{KeyExchanges: server.kexAlgos},
 		PasswordCallback: func(_ ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if server.password != "" && string(password) != server.password {
 				return nil, fmt.Errorf("wrong password")

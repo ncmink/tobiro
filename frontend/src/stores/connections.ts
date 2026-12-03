@@ -280,6 +280,7 @@ export const useConnectionsStore = defineStore('connections', () => {
     interface?: string
     identity?: string
     forwards?: domain.PortForward[]
+    sshSecurity: domain.SSHConnectionSecurity | null
     error?: string
   }) {
     connections.value = connections.value.map((connection) => {
@@ -295,6 +296,7 @@ export const useConnectionsStore = defineStore('connections', () => {
           interface: session.interface ?? connection.session?.interface ?? '',
           identity: session.identity ?? connection.session?.identity ?? '',
           forwards: session.forwards ?? connection.session?.forwards ?? [],
+          sshSecurity: session.sshSecurity,
           error: session.error ?? connection.session?.error ?? '',
         },
       } as main.ConnectionView

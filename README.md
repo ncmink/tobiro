@@ -126,6 +126,25 @@ exists in Tobiro, that row is disabled and re-import skips it. Key paths become
 `ssh_key` credentials; hosts without a key get a password credential with no
 secret stored until you connect.
 
+### SSH key exchange and Post-Quantum policies
+
+SSH tunnels are implemented with **Go `golang.org/x/crypto/ssh`** in this
+process (not the system `ssh` command). Each SSH profile has a **Security
+policy** under Settings:
+
+| Policy | Behaviour |
+| --- | --- |
+| Automatic | Library defaults (ML-KEM hybrid first when supported) |
+| Prefer Post-Quantum | Offer PQC hybrids, then classical fallback |
+| Require Post-Quantum | Refuse unless a PQC hybrid is negotiated |
+| Custom | Explicit key-exchange list (validated against local support) |
+
+**Honest limits:** Tobiro can **offer** `mlkem768x25519-sha256` today.
+`sntrup761x25519-sha512` names are recognized for classification only. PQC
+applies to **key exchange** (confidentiality); **host key** and user
+authentication remain classical. Connection overview shows what was actually
+negotiated, not what was configured.
+
 ---
 
 ## Password security

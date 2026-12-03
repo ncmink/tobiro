@@ -16,6 +16,7 @@ const (
 	FailHostKeyChanged FailureKind = "host_key_changed"
 	FailHostKeyUnknown FailureKind = "host_key_unknown"
 	FailRemoteRefused  FailureKind = "remote_target_refused"
+	FailPolicy         FailureKind = "policy_rejected"
 )
 
 // Failure is a classified tunnel error. Its Error() text stays the human

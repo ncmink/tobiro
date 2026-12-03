@@ -405,6 +405,18 @@ export interface RequirementView {
 }
 
 /**
+ * SSHCapabilitiesView describes local SSH engine support for the UI.
+ */
+export interface SSHCapabilitiesView {
+    "engineName": string;
+    "engineVersion": string;
+    "supportedKex": string[] | null;
+    "pqcAvailable": string[] | null;
+    "preferredPqc": string;
+    "fipsOnly": boolean;
+}
+
+/**
  * SSHConfigHostView is one Host block from the user's OpenSSH config file.
  */
 export interface SSHConfigHostView {

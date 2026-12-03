@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 
-import { ReadSSHCommand } from '@/api'
-import type { domain, main } from '@/lib/bindings'
+import { GetSSHCapabilities, ReadSSHCommand } from '@/api'
+import AppSelect from '@/components/AppSelect.vue'
+import { domain, type main } from '@/lib/bindings'
+import {
+  SSH_POLICY_OPTIONS,
+  customKexFromText,
+  customKexToText,
+  policyViewToId,
+  validateCustomKexLines,
+  type SshPolicyId,
+} from '@/lib/sshSecurity'
 import { errorMessage } from '@/lib/state'
 
 const props = defineProps<{ connection: main.ConnectionView }>()
 
 const emit = defineEmits<{ save: [input: domain.TunnelInput] }>()
+
+const policyValues: Record<SshPolicyId, domain.SSHSecurityPolicy> = {
+  automatic: domain.SSHSecurityPolicy.SSHPolicyAutomatic,
+  prefer_pqc: domain.SSHSecurityPolicy.SSHPolicyPreferPQC,
+  require_pqc: domain.SSHSecurityPolicy.SSHPolicyRequirePQC,
+  custom: domain.SSHSecurityPolicy.SSHPolicyCustom,
+}
 
 /** One row of the forwards editor, kept as strings while it is being typed. */
 interface ForwardRow {
@@ -26,11 +42,27 @@ function rowsOf(connection: main.ConnectionView): ForwardRow[] {
   }))
 }
 
+function policyOf(connection: main.ConnectionView): SshPolicyId {
+  return policyViewToId(connection.profile.ssh?.security?.policy)
+}
+
+const caps = ref<main.SSHCapabilitiesView | null>(null)
+
+onMounted(async () => {
+  try {
+    caps.value = await GetSSHCapabilities()
+  } catch {
+    caps.value = null
+  }
+})
+
 const form = reactive({
   host: props.connection.profile.host,
   port: props.connection.profile.port || 22,
   user: props.connection.profile.ssh?.user ?? '',
   forwards: rowsOf(props.connection) as ForwardRow[],
+  securityPolicy: policyOf(props.connection),
+  customKexText: customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms),
 })
 
 // A save elsewhere — an import, another window, the connection being reloaded —
@@ -45,7 +77,13 @@ watch(
     form.port = profile.port || 22
     form.user = profile.ssh?.user ?? ''
     form.forwards = rowsOf(props.connection)
+    form.securityPolicy = policyOf(props.connection)
+    form.customKexText = customKexToText(profile.ssh?.security?.kexAlgorithms)
   },
+)
+
+const policyHelp = computed(
+  () => SSH_POLICY_OPTIONS.find((o) => o.id === form.securityPolicy) ?? SSH_POLICY_OPTIONS[0],
 )
 
 const saved = computed(() => {
@@ -55,6 +93,8 @@ const saved = computed(() => {
     port: profile.port || 22,
     user: profile.ssh?.user ?? '',
     forwards: rowsOf(props.connection),
+    securityPolicy: policyOf(props.connection),
+    customKexText: customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms),
   })
 })
 
@@ -66,11 +106,13 @@ function shape(state: {
   port: number | string
   user: string
   forwards: ForwardRow[]
+  securityPolicy: SshPolicyId
+  customKexText: string
 }): string {
   const ports = state.forwards
     .map((f) => `${f.name}|${f.localPort}|${f.remoteHost}|${f.remotePort}`)
     .join(' ')
-  return `${state.host.trim()}|${Number(state.port) || 22}|${state.user.trim()}|${ports}`
+  return `${state.host.trim()}|${Number(state.port) || 22}|${state.user.trim()}|${ports}|${state.securityPolicy}|${state.customKexText.trim()}`
 }
 
 const saving = ref(false)
@@ -99,6 +141,8 @@ function revert() {
   form.port = props.connection.profile.port || 22
   form.user = props.connection.profile.ssh?.user ?? ''
   form.forwards = rowsOf(props.connection)
+  form.securityPolicy = policyOf(props.connection)
+  form.customKexText = customKexToText(props.connection.profile.ssh?.security?.kexAlgorithms)
   error.value = ''
   note.value = ''
 }
@@ -152,6 +196,20 @@ function submit() {
     }
   }
 
+  if (form.securityPolicy === 'custom') {
+    const customErr = validateCustomKexLines(form.customKexText)
+    if (customErr) {
+      error.value = customErr
+      return
+    }
+  }
+
+  const security: domain.SSHSecuritySettings = {
+    policy: policyValues[form.securityPolicy],
+    kexAlgorithms:
+      form.securityPolicy === 'custom' ? customKexFromText(form.customKexText) : [],
+  }
+
   saving.value = true
   emit(
     'save',
@@ -160,6 +218,7 @@ function submit() {
       port: Number(form.port) || 22,
       ssh: {
         user: form.user.trim(),
+        security,
         forwards: form.forwards.map((row) => ({
           name: row.name.trim(),
           localPort: Number(row.localPort),
@@ -334,7 +393,7 @@ defineExpose({
         </div>
 
         <p v-else class="rounded-xl border border-dashed border-line px-3 py-4 text-center text-xs text-ink-muted">
-          No ports yet. A tunnel with nothing to forward has nothing to do.
+          No local ports are configured. Add a port mapping if you need to reach a service through this tunnel.
         </p>
 
         <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
@@ -342,6 +401,57 @@ defineExpose({
           <span class="font-mono">localhost</span> means the server itself. Ports listen on
           127.0.0.1 only.
         </p>
+      </div>
+
+      <div id="ssh-security-settings" class="space-y-3 rounded-xl border border-line bg-surface-2 p-4">
+        <div>
+          <h3 class="text-sm font-semibold text-ink">SSH security</h3>
+          <p class="mt-1 text-xs leading-relaxed text-ink-muted">
+            Choose whether to allow standard SSH when the server does not support Post-Quantum key exchange.
+            Changes take effect the next time you connect.
+          </p>
+        </div>
+        <label class="block text-sm font-medium text-ink" for="ssh-policy">Key exchange policy</label>
+        <AppSelect id="ssh-policy" v-model="form.securityPolicy" aria-describedby="ssh-policy-help">
+          <option v-for="opt in SSH_POLICY_OPTIONS" :key="opt.id" :value="opt.id">
+            {{ opt.label }}
+          </option>
+        </AppSelect>
+        <p id="ssh-policy-help" class="text-xs leading-relaxed text-ink-muted">{{ policyHelp.description }}</p>
+        <p v-if="policyHelp.warn" class="rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
+          {{ policyHelp.warn }}
+        </p>
+        <p v-if="form.securityPolicy === 'require_pqc' && caps && !caps.pqcAvailable?.length" class="text-xs text-bad">
+          This Tobiro build cannot offer Post-Quantum key exchange. This policy will block connections.
+        </p>
+        <div v-if="form.securityPolicy === 'custom'">
+          <label class="mb-1.5 block text-sm font-medium text-ink" for="ssh-custom-kex">
+            Key exchange algorithms
+          </label>
+          <textarea
+            id="ssh-custom-kex"
+            v-model="form.customKexText"
+            rows="4"
+            spellcheck="false"
+            placeholder="mlkem768x25519-sha256&#10;curve25519-sha256"
+            class="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 font-mono text-xs text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
+          />
+          <p class="mt-1 text-xs text-ink-faint">One name per line or comma-separated.</p>
+        </div>
+        <details v-if="caps" class="text-xs leading-relaxed text-ink-muted">
+          <summary class="no-drag cursor-pointer py-1 font-medium text-ink focus-visible:outline-2 focus-visible:outline-brand">
+            What Tobiro supports on this device
+          </summary>
+          <p class="mt-1 break-words">
+            Post-Quantum algorithms:
+            <span class="font-mono">{{ caps.pqcAvailable?.join(', ') || 'None on this build' }}</span>
+          </p>
+          <p class="mt-1 break-words">{{ caps.engineName }} {{ caps.engineVersion }}</p>
+          <p v-if="form.securityPolicy === 'custom'" class="mt-1 break-words">
+            Supported list: <span class="font-mono">{{ caps.supportedKex?.join(', ') }}</span>
+          </p>
+          <p class="mt-1">To see what the server actually used, check Overview after connecting.</p>
+        </details>
       </div>
 
       <p v-if="error" class="rounded-xl bg-bad/10 px-3 py-2 text-sm text-bad">{{ error }}</p>

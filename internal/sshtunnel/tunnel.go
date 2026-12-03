@@ -36,6 +36,7 @@ var (
 // stateSink receives the transitions the supervisor drives, so the manager can
 // apply them to the session table without this file knowing about sessions.
 type stateSink func(state domain.ConnectionState, detail string)
+type securitySink func(domain.SSHConnectionSecurity)
 
 // tunnel is one live SSH connection and the listeners it feeds.
 //
@@ -49,9 +50,13 @@ type tunnel struct {
 	profile domain.VPNProfile
 	config  *ssh.ClientConfig
 	log     *logging.Logger
-	onState stateSink
+	onState    stateSink
+	onSecurity securitySink
 
 	dialConn dialConnFunc
+
+	lastAlgos ssh.NegotiatedAlgorithms
+	hasAlgos  bool
 	gate     *prerequisiteGate
 
 	mu         sync.Mutex
@@ -68,15 +73,16 @@ type tunnel struct {
 // The first dial is synchronous on purpose: a bad password or an unaccepted
 // host key is the user's own next action, and reporting it as a failed connect
 // is far more useful than a connection that claims to be coming up forever.
-func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConfig, log *logging.Logger, onState stateSink, hostKey *verifier, dialConn dialConnFunc, gate *prerequisiteGate) (*tunnel, error) {
+func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConfig, log *logging.Logger, onState stateSink, onSecurity securitySink, hostKey *verifier, dialConn dialConnFunc, gate *prerequisiteGate) (*tunnel, error) {
 	t := &tunnel{
-		profile:  profile,
-		config:   config,
-		log:      log,
-		onState:  onState,
-		dialConn: dialConn,
-		gate:     gate,
-		done:     make(chan struct{}),
+		profile:    profile,
+		config:     config,
+		log:        log,
+		onState:    onState,
+		onSecurity: onSecurity,
+		dialConn:   dialConn,
+		gate:       gate,
+		done:       make(chan struct{}),
 	}
 
 	client, err := t.dial(ctx, hostKey)
@@ -105,6 +111,11 @@ func open(ctx context.Context, profile domain.VPNProfile, config *ssh.ClientConf
 }
 
 func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, error) {
+	policy := t.profile.SSH.Security.Policy
+	if t.onSecurity != nil {
+		t.onSecurity(domain.NegotiatingSecurity(policy))
+	}
+
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -155,6 +166,14 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var ne *ssh.AlgorithmNegotiationError
+		if errors.As(err, &ne) && ne.What == "key exchange" {
+			wrapped := wrapKexNegotiationError(policy, err)
+			if t.onSecurity != nil {
+				t.onSecurity(securityFailed(policy, domain.SSHKexPolicyRejected, wrapped))
+			}
+			return nil, wrapped
+		}
 		if KindOf(err) != "" {
 			return nil, err
 		}
@@ -163,7 +182,32 @@ func (t *tunnel) dial(ctx context.Context, hostKey *verifier) (*ssh.Client, erro
 		}
 		return nil, fail(FailAuth, fmt.Errorf("authenticate to %s: %w", address, err))
 	}
-	return ssh.NewClient(sshConn, channels, requests), nil
+
+	client := ssh.NewClient(sshConn, channels, requests)
+	meta, ok := sshConn.(ssh.AlgorithmsConnMetadata)
+	if !ok {
+		if t.onSecurity != nil {
+			t.onSecurity(securityFailed(policy, domain.SSHKexUnknown, errors.New("negotiated algorithms unavailable")))
+		}
+		return client, nil
+	}
+	algos := meta.Algorithms()
+	if err := enforceRequirePQC(policy, algos.KeyExchange); err != nil {
+		_ = client.Close()
+		if t.onSecurity != nil {
+			t.onSecurity(securityFailed(policy, domain.SSHKexPolicyRejected, err))
+		}
+		return nil, err
+	}
+	sec := securityFromNegotiated(policy, algos)
+	t.mu.Lock()
+	t.lastAlgos = algos
+	t.hasAlgos = true
+	t.mu.Unlock()
+	if t.onSecurity != nil {
+		t.onSecurity(sec)
+	}
+	return client, nil
 }
 
 // dialRemote opens a channel to an address inside the customer network, using
@@ -234,11 +278,37 @@ func (t *tunnel) keepalive() error {
 	}()
 
 	select {
-	case err := <-result:
+		case err := <-result:
+		t.maybeNotifyRekey(client)
 		return err
 	case <-time.After(keepaliveTimeout):
 		return errors.New("the server did not answer a keepalive")
 	}
+}
+
+func (t *tunnel) maybeNotifyRekey(client *ssh.Client) {
+	if t.onSecurity == nil {
+		return
+	}
+	algos, ok := negotiatedFromClient(client)
+	if !ok {
+		return
+	}
+	t.mu.Lock()
+	changed := !t.hasAlgos || !algorithmsEqual(t.lastAlgos, algos)
+	if changed {
+		t.lastAlgos = algos
+		t.hasAlgos = true
+	}
+	t.mu.Unlock()
+	if !changed {
+		return
+	}
+	if err := enforceRequirePQC(t.profile.SSH.Security.Policy, algos.KeyExchange); err != nil {
+		t.onSecurity(securityFailed(t.profile.SSH.Security.Policy, domain.SSHKexPolicyRejected, err))
+		return
+	}
+	t.onSecurity(securityFromNegotiated(t.profile.SSH.Security.Policy, algos))
 }
 
 // repair redials with backoff until the tunnel is up again or it is closed.

@@ -43,13 +43,22 @@ func clientConfig(profile domain.VPNProfile, credential domain.Credential, hostK
 		return nil, err
 	}
 
-	return &ssh.ClientConfig{
+	kex, err := kexForPolicy(profile.SSH.Security, ssh.SupportedAlgorithms().KeyExchanges)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            methods,
 		HostKeyCallback: hostKey,
 		Timeout:         dialTimeout,
 		ClientVersion:   "SSH-2.0-BiebieAccess",
-	}, nil
+	}
+	if kex != nil {
+		cfg.KeyExchanges = kex
+	}
+	return cfg, nil
 }
 
 // authMethods maps an account onto the ways it can prove itself.

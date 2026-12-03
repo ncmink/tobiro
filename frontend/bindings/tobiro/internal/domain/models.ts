@@ -247,6 +247,21 @@ export interface GroupView {
 }
 
 /**
+ * HostKeyChange describes a known SSH server that answered with a different
+ * key than the one recorded in known_hosts. It is offered for review only after
+ * the connection has already been refused; replacing the key is a separate,
+ * explicit action bound to the exact fingerprint the user looked at.
+ */
+export interface HostKeyChange {
+    "profileId": string;
+    "host": string;
+    "algorithm": string;
+    "fingerprint": string;
+    "knownHosts": string;
+    "previous": RecordedHostKey[] | null;
+}
+
+/**
  * NetworkDiagnosis is a read-only view of how a live tunnel affects the rest
  * of the machine. It never changes routes — it only reports what the vendor
  * client already installed.
@@ -423,6 +438,15 @@ export enum PublishProvider {
 };
 
 /**
+ * RecordedHostKey is one known_hosts entry that no longer matches the server.
+ */
+export interface RecordedHostKey {
+    "algorithm": string;
+    "fingerprint": string;
+    "line": number;
+}
+
+/**
  * SSHCommand is what an `ssh` command line means in this application's terms.
  * 
  * The private key path is separate from the profile because it belongs to an
@@ -436,12 +460,69 @@ export interface SSHCommand {
 }
 
 /**
+ * SSHConnectionSecurity is runtime metadata for one live SSH handshake (not persisted).
+ */
+export interface SSHConnectionSecurity {
+    "status": SSHKexStatus;
+    "policy": SSHSecurityPolicy;
+    "keyExchange"?: string;
+    "hostKeyAlgorithm"?: string;
+    "cipherClientToServer"?: string;
+    "cipherServerToClient"?: string;
+    "macClientToServer"?: string;
+    "macServerToClient"?: string;
+    "negotiatedAt"?: string | null;
+    "error"?: string;
+}
+
+/**
+ * SSHKexStatus classifies negotiated key exchange for display.
+ */
+export enum SSHKexStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    SSHKexDisconnected = "disconnected",
+    SSHKexNegotiating = "negotiating",
+    SSHKexPQCHybrid = "pqc_hybrid",
+    SSHKexClassicalOnly = "classical_only",
+    SSHKexUnknown = "unknown",
+    SSHKexPolicyRejected = "policy_rejected",
+};
+
+/**
+ * SSHSecurityPolicy controls which key-exchange algorithms Tobiro offers.
+ */
+export enum SSHSecurityPolicy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    SSHPolicyAutomatic = "automatic",
+    SSHPolicyPreferPQC = "prefer_pqc",
+    SSHPolicyRequirePQC = "require_pqc",
+    SSHPolicyCustom = "custom",
+};
+
+/**
+ * SSHSecuritySettings is persisted on SSH profiles.
+ */
+export interface SSHSecuritySettings {
+    "policy"?: SSHSecurityPolicy;
+    "kexAlgorithms"?: string[] | null;
+}
+
+/**
  * SSHSettings is everything an SSH profile needs beyond the host and port it
  * shares with every other profile.
  */
 export interface SSHSettings {
     "user": string;
     "forwards": PortForward[] | null;
+    "security"?: SSHSecuritySettings;
 }
 
 /**
@@ -465,6 +546,7 @@ export interface SessionView {
     "forwards": PortForward[] | null;
     "error": string;
     "detail": string;
+    "sshSecurity"?: SSHConnectionSecurity | null;
     "durationSeconds": number;
 }
 

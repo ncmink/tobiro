@@ -110,6 +110,8 @@ type LooseSession = {
   durationSeconds?: number
   forwards?: domain.PortForward[]
   Forwards?: domain.PortForward[]
+  sshSecurity?: domain.SSHConnectionSecurity | null
+  SSHSecurity?: domain.SSHConnectionSecurity | null
   error?: string
   Error?: string
 }
@@ -125,6 +127,7 @@ export function coerceSession(raw: unknown): {
   connectedAt?: string
   durationSeconds: number
   forwards: domain.PortForward[]
+  sshSecurity: domain.SSHConnectionSecurity | null
   error: string
 } | null {
   let value: unknown = raw
@@ -152,6 +155,7 @@ export function coerceSession(raw: unknown): {
     connectedAt: session.connectedAt,
     durationSeconds: session.durationSeconds ?? 0,
     forwards: session.forwards ?? session.Forwards ?? [],
+    sshSecurity: session.sshSecurity ?? session.SSHSecurity ?? null,
     error: session.error || session.Error || '',
   }
 }

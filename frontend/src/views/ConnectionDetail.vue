@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
+import { GetChangedHostKey } from '@/api'
 import type { domain, main } from '@/lib/bindings'
 import ConnectDialog from '@/components/ConnectDialog.vue'
 import ConnectionForm from '@/components/ConnectionForm.vue'
@@ -10,7 +11,9 @@ import CredentialForm from '@/components/CredentialForm.vue'
 import DeleteConnectionDialog from '@/components/DeleteConnectionDialog.vue'
 import DisconnectChainDialog from '@/components/DisconnectChainDialog.vue'
 import ForwardList from '@/components/ForwardList.vue'
+import HostKeyChangedDialog from '@/components/HostKeyChangedDialog.vue'
 import ProviderIcon from '@/components/ProviderIcon.vue'
+import SshConnectionSecurity from '@/components/SshConnectionSecurity.vue'
 import TunnelSettings from '@/components/TunnelSettings.vue'
 import { connectionId, connectionTreeParentId, descendants, findNode, forest } from '@/lib/chain'
 import {
@@ -46,6 +49,13 @@ const sections = computed(() => [
   { id: 'settings' as const, label: 'Settings' },
 ])
 const showEditForm = ref(false)
+
+async function openSSHSecuritySettings() {
+  section.value = 'settings'
+  await nextTick()
+  document.getElementById('ssh-security-settings')?.scrollIntoView({ block: 'center' })
+  document.getElementById('ssh-policy')?.focus({ preventScroll: true })
+}
 const editForm = ref<InstanceType<typeof ConnectionForm> | null>(null)
 const tunnelSettings = ref<InstanceType<typeof TunnelSettings> | null>(null)
 const credentialForm = ref<InstanceType<typeof CredentialForm> | null>(null)
@@ -113,6 +123,32 @@ function filterDashboardByTag(key: string, value: string) {
 
 const isSSH = computed(() => connection.value?.profile.kind === 'ssh')
 const forwards = computed(() => session.value?.forwards ?? [])
+
+const hostKeyChange = ref<domain.HostKeyChange | null>(null)
+const showHostKeyReview = ref(false)
+
+watch(
+  [() => props.id, state, isSSH],
+  async ([id, current, ssh]) => {
+    if (!ssh || current !== 'failed') {
+      hostKeyChange.value = null
+      showHostKeyReview.value = false
+      return
+    }
+    try {
+      hostKeyChange.value = await GetChangedHostKey(id)
+    } catch {
+      hostKeyChange.value = null
+    }
+  },
+  { immediate: true },
+)
+
+function hostKeyReplaced() {
+  showHostKeyReview.value = false
+  hostKeyChange.value = null
+  if (connection.value) requestConnect(connection.value)
+}
 
 /** The connection this one is reached through, with its live state. */
 const requires = computed(() => connection.value?.requires ?? null)
@@ -479,11 +515,18 @@ onUnmounted(() => {
 
     <section v-show="section === 'overview'" aria-label="Connection overview" class="rounded-2xl border border-line bg-surface-1 p-6">
       <h2 class="text-base font-semibold text-ink">Current session</h2>
-      <p v-if="!active" class="mt-2 text-sm text-ink-muted">
-        {{ isSSH ? 'Connect to open your saved ports. Live addresses and session details will appear here.' : 'Connect to see your assigned address, account and network status.' }}
+      <p v-if="!active && !isSSH" class="mt-2 text-sm text-ink-muted">
+        Connect to see your assigned address, account and network status.
       </p>
       <p v-else-if="session?.detail" class="mt-2 text-sm text-ink-muted">{{ session.detail }}</p>
-      <p v-else-if="state !== 'connected'" class="mt-2 text-sm text-ink-muted">The connection is updating. Its status is shown above.</p>
+      <p v-else-if="active && state !== 'connected' && !isSSH" class="mt-2 text-sm text-ink-muted">The connection is updating. Its status is shown above.</p>
+      <SshConnectionSecurity
+        v-if="isSSH"
+        :security="session?.sshSecurity"
+        :state="state"
+        :saved-policy="connection.profile.ssh?.security?.policy"
+        @settings="openSSHSecuritySettings"
+      />
       <!-- The order this connection has to be reached in. It is shown whatever
            the state, because it is the answer to "why did Connect start
            something else". -->
@@ -537,7 +580,7 @@ onUnmounted(() => {
             }}
           </dd>
           <dd
-            v-if="!connection.managesOwnAccount && activeAccount?.username"
+            v-if="!connection.managesOwnAccount && activeAccount?.username && activeAccount.username !== activeAccount.label"
             class="font-mono text-xs text-ink-faint"
           >
             {{ activeAccount.username }}
@@ -803,6 +846,21 @@ onUnmounted(() => {
     </div>
 
     <p v-if="sessions.errorFor(id)" role="alert" class="rounded-xl bg-bad/10 px-4 py-3 text-sm text-bad">{{ sessions.errorFor(id) }}</p>
+    <div
+      v-if="hostKeyChange"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bad/40 bg-bad/10 px-4 py-3"
+    >
+      <p class="min-w-0 flex-1 text-sm text-ink">
+        {{ hostKeyChange.host }} presented a different host key than the one recorded. Review it before trusting it.
+      </p>
+      <button
+        type="button"
+        class="no-drag rounded-lg border border-bad/40 px-3 py-1.5 text-sm font-medium text-bad transition hover:border-bad/70 hover:bg-bad/20"
+        @click="showHostKeyReview = true"
+      >
+        Review new host key…
+      </button>
+    </div>
     <p v-if="pageError" class="rounded-xl bg-bad/10 px-4 py-3 text-sm text-bad">{{ pageError }}</p>
 
     <ConnectionForm
@@ -839,6 +897,13 @@ onUnmounted(() => {
       :dependents="activeDependents.map((c) => ({ name: c.profile.name }))"
       @close="pendingDisconnect = false"
       @confirm="confirmDisconnectAll"
+    />
+
+    <HostKeyChangedDialog
+      v-if="showHostKeyReview && hostKeyChange"
+      :change="hostKeyChange"
+      @close="showHostKeyReview = false"
+      @replaced="hostKeyReplaced"
     />
 
     <DeleteConnectionDialog

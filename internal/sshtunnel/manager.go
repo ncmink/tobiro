@@ -59,6 +59,8 @@ type Manager struct {
 	tunnels    map[string]*tunnel
 	inflight   map[string]context.CancelFunc
 	connectGen map[string]uint64
+
+	changedKeys map[string]pendingHostKey
 }
 
 // NewManager wires the manager.
@@ -71,6 +73,7 @@ func NewManager(profiles ProfileReader, credentials CredentialResolver, sessions
 		tunnels:     make(map[string]*tunnel),
 		inflight:    make(map[string]context.CancelFunc),
 		connectGen:  make(map[string]uint64),
+		changedKeys: make(map[string]pendingHostKey),
 	}
 }
 
@@ -129,13 +132,14 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		profile.Name, profile.EndpointDisplay(), defaultString(credential.ID, "ssh-agent"))
 
 	verifier := newVerifier(connectCtx, profileID, m.knownHosts, m.prompter, m.log)
+	verifier.onChanged = m.recordHostKeyChange
 	config, err := clientConfig(profile, credential, verifier.callback)
 	if err != nil {
 		return m.fail(profile, err), err
 	}
 
 	gate := newPrerequisiteGate(profile, m.profiles, m.sessions)
-	t, err := open(connectCtx, profile, config, m.log, m.sink(profileID), verifier, m.dialConn(profile), gate)
+	t, err := open(connectCtx, profile, config, m.log, m.sink(profileID), m.securitySink(profileID), verifier, m.dialConn(profile), gate)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || connectCtx.Err() != nil {
 			return m.cancelled(profileID), fmt.Errorf("the connection attempt was cancelled")
@@ -159,6 +163,7 @@ func (m *Manager) Connect(ctx context.Context, profileID, credentialID string) (
 		m.mu.Lock()
 	}
 	m.tunnels[profileID] = t
+	delete(m.changedKeys, profileID)
 	m.mu.Unlock()
 
 	forwards := t.forwards()
@@ -215,6 +220,7 @@ func (m *Manager) Disconnect(ctx context.Context, profileID string) (domain.VPNS
 		s.Identity = ""
 		s.Forwards = nil
 		s.Detail = ""
+		s.SSHSecurity = nil
 	})
 	if err != nil {
 		final = domain.VPNSession{ProfileID: profileID, State: domain.StateDisconnected}
@@ -312,6 +318,28 @@ func (m *Manager) jumpClient(jumpID string) (*ssh.Client, error) {
 	return client, nil
 }
 
+func (m *Manager) securitySink(profileID string) securitySink {
+	return func(sec domain.SSHConnectionSecurity) {
+		current, ok := m.sessions.Get(profileID)
+		if !ok {
+			return
+		}
+		copy := sec
+		if copy.MACClientToServer == "" {
+			copy.MACClientToServer = implicitMACLabel(copy.CipherClientToServer, "")
+		}
+		if copy.MACServerToClient == "" {
+			copy.MACServerToClient = implicitMACLabel(copy.CipherServerToClient, "")
+		}
+		_, err := m.sessions.TransitionWith(profileID, current.State, func(s *domain.VPNSession) {
+			s.SSHSecurity = &copy
+		})
+		if err != nil {
+			m.log.Warn("Could not record SSH security for profile=%s: %v", profileID, err)
+		}
+	}
+}
+
 func (m *Manager) sink(profileID string) stateSink {
 	return func(state domain.ConnectionState, detail string) {
 		_, err := m.sessions.TransitionWith(profileID, state, func(s *domain.VPNSession) {
@@ -374,6 +402,7 @@ func (m *Manager) cancelled(profileID string) domain.VPNSession {
 			s.Identity = ""
 			s.Forwards = nil
 			s.Error = ""
+			s.SSHSecurity = nil
 		})
 		if err == nil {
 			return final

@@ -154,6 +154,14 @@ export function GetBootstrap(): $CancellablePromise<$models.BootstrapView> {
 }
 
 /**
+ * GetChangedHostKey returns the refused host key change for an SSH tunnel, or
+ * nil when its last connect was not refused for that reason.
+ */
+export function GetChangedHostKey(profileID: string): $CancellablePromise<domain$0.HostKeyChange | null> {
+    return $Call.ByID(2880446, profileID);
+}
+
+/**
  * GetClientStartup reports whether the vendor GUI opens when the user logs in.
  */
 export function GetClientStartup(profileID: string): $CancellablePromise<domain$0.StartupState> {
@@ -227,6 +235,13 @@ export function GetPublishSetupScript(input: $models.PublishSetupInput): $Cancel
  */
 export function GetPublishedService(serviceID: string): $CancellablePromise<$models.PublishedServiceDetailView> {
     return $Call.ByID(34840698, serviceID);
+}
+
+/**
+ * GetSSHCapabilities reports what key-exchange algorithms Tobiro can offer.
+ */
+export function GetSSHCapabilities(): $CancellablePromise<$models.SSHCapabilitiesView> {
+    return $Call.ByID(2188269341);
 }
 
 export function GetUpdateSettings(): $CancellablePromise<$models.UpdateSettingsView> {
@@ -384,6 +399,14 @@ export function RefreshProviderDetection(): $CancellablePromise<domain$0.Provide
  */
 export function RefreshStatus(): $CancellablePromise<domain$0.SessionView[] | null> {
     return $Call.ByID(2939741478);
+}
+
+/**
+ * ReplaceHostKey trusts the new key the user reviewed for this tunnel. The
+ * fingerprint must match the one shown in the review.
+ */
+export function ReplaceHostKey(profileID: string, fingerprint: string): $CancellablePromise<void> {
+    return $Call.ByID(3730566908, profileID, fingerprint);
 }
 
 /**

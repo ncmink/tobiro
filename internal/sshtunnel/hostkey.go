@@ -41,6 +41,9 @@ type verifier struct {
 
 	handshake *handshakeGuard
 
+	// onChanged records a refused key change so the UI can offer a review.
+	onChanged func(change domain.HostKeyChange, key ssh.PublicKey)
+
 	mu sync.Mutex
 }
 
@@ -96,6 +99,9 @@ func (v *verifier) callback(hostname string, remote net.Addr, key ssh.PublicKey)
 			// either a rebuilt server or someone standing in the middle, and
 			// nothing available here can tell those apart — so it is refused
 			// rather than turned into a prompt the user learns to click through.
+			if v.onChanged != nil {
+				v.onChanged(v.change(hostname, key, keyErr.Want), key)
+			}
 			return failf(FailHostKeyChanged,
 				"the host key for %s has changed since it was last accepted (%s). "+
 					"If the server really was rebuilt, remove its line from %s and try again",
@@ -104,6 +110,27 @@ func (v *verifier) callback(hostname string, remote net.Addr, key ssh.PublicKey)
 	}
 
 	return v.accept(hostname, key)
+}
+
+func (v *verifier) change(hostname string, key ssh.PublicKey, want []knownhosts.KnownKey) domain.HostKeyChange {
+	change := domain.HostKeyChange{
+		ProfileID:   v.profileID,
+		Host:        hostname,
+		Algorithm:   key.Type(),
+		Fingerprint: ssh.FingerprintSHA256(key),
+		KnownHosts:  v.path,
+	}
+	for _, w := range want {
+		if w.Filename != v.path {
+			continue
+		}
+		change.Previous = append(change.Previous, domain.RecordedHostKey{
+			Algorithm:   w.Key.Type(),
+			Fingerprint: ssh.FingerprintSHA256(w.Key),
+			Line:        w.Line,
+		})
+	}
+	return change
 }
 
 // load builds the check from known_hosts, treating a missing file as "nothing

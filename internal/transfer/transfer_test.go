@@ -168,6 +168,47 @@ func TestParseRejectsBadDocuments(t *testing.T) {
 	}
 }
 
+func TestSSHSecurityRoundTrip(t *testing.T) {
+	profiles := []domain.VPNProfile{{
+		ID:       "ssh-1",
+		Name:     "Bastion",
+		Kind:     domain.KindSSH,
+		Provider: domain.ProviderSSH,
+		Host:     "bastion.example.com",
+		Port:     22,
+		SSH: domain.SSHSettings{
+			User: "ops",
+			Security: domain.SSHSecuritySettings{
+				Policy:        domain.SSHPolicyCustom,
+				KexAlgorithms: []string{"mlkem768x25519-sha256", "curve25519-sha256"},
+			},
+		},
+	}}
+
+	raw, err := Marshal(Build(profiles, nil))
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), "sshSecurityPolicy: custom") {
+		t.Fatalf("missing policy in export:\n%s", raw)
+	}
+	if !strings.Contains(string(raw), "mlkem768x25519-sha256") {
+		t.Fatalf("missing custom kex in export:\n%s", raw)
+	}
+
+	doc, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	in := doc.Connections[0].ProfileInput()
+	if in.SSH.Security.Policy != domain.SSHPolicyCustom {
+		t.Errorf("policy = %s", in.SSH.Security.Policy)
+	}
+	if len(in.SSH.Security.KexAlgorithms) != 2 {
+		t.Errorf("kex = %v", in.SSH.Security.KexAlgorithms)
+	}
+}
+
 func TestParseAcceptsHandWrittenMinimalFile(t *testing.T) {
 	raw := `version: 1
 connections:

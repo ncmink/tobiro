@@ -6,10 +6,10 @@ package domain
 // can pause mid-flight and ask the user for something, without the backend ever
 // persisting that answer.
 const (
-	EventSessionChanged = "session:changed"
-	EventProfileChanged      = "profile:changed"
-	EventPublicationChanged  = "publication:changed"
-	EventLogAppended    = "log:appended"
+	EventSessionChanged     = "session:changed"
+	EventProfileChanged     = "profile:changed"
+	EventPublicationChanged = "publication:changed"
+	EventLogAppended        = "log:appended"
 
 	// EventConnectRequested is raised when another biebie.net application asks
 	// for a connection to be brought up, over local IPC or a deep link. The UI
@@ -79,6 +79,26 @@ type HostKeyRequest struct {
 	Algorithm   string `json:"algorithm"`
 	Fingerprint string `json:"fingerprint"`
 	KnownHosts  string `json:"knownHosts"`
+}
+
+// HostKeyChange describes a known SSH server that answered with a different
+// key than the one recorded in known_hosts. It is offered for review only after
+// the connection has already been refused; replacing the key is a separate,
+// explicit action bound to the exact fingerprint the user looked at.
+type HostKeyChange struct {
+	ProfileID   string            `json:"profileId"`
+	Host        string            `json:"host"`
+	Algorithm   string            `json:"algorithm"`
+	Fingerprint string            `json:"fingerprint"`
+	KnownHosts  string            `json:"knownHosts"`
+	Previous    []RecordedHostKey `json:"previous"`
+}
+
+// RecordedHostKey is one known_hosts entry that no longer matches the server.
+type RecordedHostKey struct {
+	Algorithm   string `json:"algorithm"`
+	Fingerprint string `json:"fingerprint"`
+	Line        int    `json:"line"`
 }
 
 // ConnectionFailedEvent is emitted when an attempt ends in StateFailed.

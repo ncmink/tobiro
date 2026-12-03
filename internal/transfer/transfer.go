@@ -60,6 +60,9 @@ type Connection struct {
 
 	Notes    string    `yaml:"notes,omitempty"`
 	Accounts []Account `yaml:"accounts,omitempty"`
+
+	SSHSecurityPolicy  string   `yaml:"sshSecurityPolicy,omitempty"`
+	SSHKexAlgorithms   []string `yaml:"sshKexAlgorithms,omitempty"`
 }
 
 // Forward is one local port an SSH tunnel lends to the customer network.
@@ -115,6 +118,13 @@ func Build(profiles []domain.VPNProfile, accountsOf func(profileID string) []dom
 		if p.IsSSH() {
 			conn.Kind = string(domain.KindSSH)
 			conn.SSHUser = p.SSH.User
+			sec := p.SSH.Security.Normalise()
+			if sec.Policy != domain.SSHPolicyAutomatic {
+				conn.SSHSecurityPolicy = string(sec.Policy)
+			}
+			if sec.Policy == domain.SSHPolicyCustom && len(sec.KexAlgorithms) > 0 {
+				conn.SSHKexAlgorithms = append([]string(nil), sec.KexAlgorithms...)
+			}
 			for _, f := range p.SSH.Forwards {
 				conn.Forwards = append(conn.Forwards, Forward{
 					Name:       f.Name,
@@ -212,7 +222,13 @@ func (c Connection) ProfileInput() domain.ProfileInput {
 		VendorProfile: strings.TrimSpace(c.VendorProfile),
 		Notes:         c.Notes,
 	}
-	in.SSH = domain.SSHSettings{User: strings.TrimSpace(c.SSHUser)}
+	in.SSH = domain.SSHSettings{
+		User: strings.TrimSpace(c.SSHUser),
+		Security: domain.SSHSecuritySettings{
+			Policy:        domain.SSHSecurityPolicy(strings.TrimSpace(c.SSHSecurityPolicy)),
+			KexAlgorithms: append([]string(nil), c.SSHKexAlgorithms...),
+		}.Normalise(),
+	}
 	for _, f := range c.Forwards {
 		in.SSH.Forwards = append(in.SSH.Forwards, domain.PortForward{
 			Name:       strings.TrimSpace(f.Name),
