@@ -38,9 +38,42 @@ type Server struct {
 	mu   sync.Mutex
 	live map[net.Conn]struct{}
 
+	stallTo map[string]bool
+	stalled chan struct{}
+
 	closeOnce    sync.Once
 	done         chan struct{}
 	forwardCount atomic.Int64
+}
+
+// StallForwardsTo makes the server ignore later direct-tcpip opens to these
+// host:port destinations: no confirmation and no failure is ever sent.
+func (s *Server) StallForwardsTo(addresses ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range addresses {
+		s.stallTo[a] = true
+	}
+}
+
+// StalledOpens receives once for each ignored channel open.
+func (s *Server) StalledOpens() <-chan struct{} { return s.stalled }
+
+// Connections reports SSH connections the server currently holds.
+func (s *Server) Connections() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.live)
+}
+
+func (s *Server) stallsForward(channel ssh.NewChannel) bool {
+	var payload directTCPIP
+	if channel.ChannelType() != "direct-tcpip" || ssh.Unmarshal(channel.ExtraData(), &payload) != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stallTo[net.JoinHostPort(payload.DestAddr, fmt.Sprint(payload.DestPort))]
 }
 
 // Option configures a server before it starts.
@@ -67,7 +100,8 @@ func KeyExchanges(kex ...string) Option {
 
 // Start brings up a server on a loopback port of the kernel's choosing.
 func Start(options ...Option) (*Server, error) {
-	server := &Server{live: make(map[net.Conn]struct{}), done: make(chan struct{})}
+	server := &Server{live: make(map[net.Conn]struct{}), done: make(chan struct{}),
+		stallTo: make(map[string]bool), stalled: make(chan struct{}, 256)}
 	for _, option := range options {
 		option(server)
 	}
@@ -213,6 +247,14 @@ func (s *Server) serve(conn net.Conn) {
 		}
 		if channel.ChannelType() != "direct-tcpip" {
 			_ = channel.Reject(ssh.UnknownChannelType, "only port forwarding is served here")
+			continue
+		}
+		if s.stallsForward(channel) {
+			// Never answered: the client's open waits until this connection closes.
+			select {
+			case s.stalled <- struct{}{}:
+			default:
+			}
 			continue
 		}
 		s.forwardCount.Add(1)

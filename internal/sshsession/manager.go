@@ -23,9 +23,10 @@ const (
 	maxTermChunk = 16 * 1024
 )
 
-// JumpClientProvider resolves a connected SSH tunnel used as jump host.
+// JumpClientProvider opens an isolated, attempt-owned route through a jump
+// host. The returned conn's Close releases every hop it created.
 type JumpClientProvider interface {
-	JumpSSHClient(jumpID string) (*ssh.Client, error)
+	DialVia(ctx context.Context, jumpID, address string) (net.Conn, error)
 }
 
 // Notifier emits UI events (terminal output, failures).
@@ -390,11 +391,7 @@ func (m *Manager) dialConn(profile domain.VPNProfile) dialConnFunc {
 		if m.jumps == nil {
 			return nil, address, fmt.Errorf("jump host %q is not connected", profile.JumpHost)
 		}
-		client, err := m.jumps.JumpSSHClient(profile.JumpHost)
-		if err != nil {
-			return nil, address, err
-		}
-		conn, err := client.DialContext(ctx, "tcp", address)
+		conn, err := m.jumps.DialVia(ctx, profile.JumpHost, address)
 		return conn, address, err
 	}
 }

@@ -39,5 +39,7 @@ Release gate: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` must show 
 
 - Algorithm telemetry may not observe all rekeys.
 - Auth method on session may be Unknown when the library does not report success detail.
-- Live Synology/Ubuntu lab checks: see `ssh-session-release-validation.md`.
-- A passing package scan is not release approval: shared-jump cancellation, target-platform UI validation, and live lab gates must also pass.
+- Live labs: EC2 Ubuntu PQC matrix **PASS** (see validation log). Synology **BLOCKED** this cycle. Wails desktop acceptance **NOT RUN** (enable Cursor Computer Use permissions and re-run).
+- A passing package scan is not release approval: target-platform UI validation and live lab gates must also pass.
+- Jump isolation gate: `go test -race -run 'Jump|MultiHop|StalledForward' ./internal/sshsession ./internal/sshtunnel` must pass. Those tests require jump resources (`sshtunnel.CurrentJumpStats`) and fixture server connections to return to baseline after each cancelled stall, and sibling sessions and unrelated tunnels to keep passing traffic.
+- Reviewed module findings: GO-2026-6179 and GO-2026-6180 (`golang.org/x/mod` sumdb/tlog) are unreachable; only `golang.org/x/mod/semver` is linked, via the Wails updater. Re-check when Wails or `x/mod` changes.

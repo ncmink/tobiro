@@ -14,7 +14,10 @@ import (
 	"tobiro/internal/logging"
 )
 
-const probeTimeout = 2 * time.Second
+const (
+	probeTimeout           = 2 * time.Second
+	maxPendingForwardOpens = 64
+)
 
 // remoteDialer opens a connection to an address on the far side of the tunnel.
 //
@@ -34,6 +37,10 @@ type forwarder struct {
 	closeOnce sync.Once
 
 	active atomic.Int64
+	// opening bounds channel opens awaiting the server. An open on the shared
+	// tunnel transport cannot be abandoned, so a stalled server must not turn
+	// each accepted local socket into another waiting goroutine.
+	opening atomic.Int64
 	// stopped is set when the accept loop ends. After a deliberate close the
 	// tunnel is already marked closed; any other end means the local port is no
 	// longer being served.
@@ -95,7 +102,14 @@ func (f *forwarder) serve() {
 func (f *forwarder) pipe(local net.Conn) {
 	defer local.Close()
 
+	if f.opening.Add(1) > maxPendingForwardOpens {
+		f.opening.Add(-1)
+		f.log.Warn("%s → %s: %d connections are still waiting for the server; refusing another",
+			f.spec.Local(), f.spec.Remote(), maxPendingForwardOpens)
+		return
+	}
 	remote, err := f.dial(f.spec.Remote())
+	f.opening.Add(-1)
 	if err != nil {
 		f.noteDial(false, err)
 		f.log.Warn("%s → %s: %v", f.spec.Local(), f.spec.Remote(), err)

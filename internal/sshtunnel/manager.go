@@ -323,34 +323,9 @@ func (m *Manager) dialConn(profile domain.VPNProfile) dialConnFunc {
 			conn, err := dialer.DialContext(ctx, "tcp", address)
 			return conn, address, err
 		}
-		client, err := m.jumpClient(profile.JumpHost)
-		if err != nil {
-			return nil, address, err
-		}
-		conn, err := client.DialContext(ctx, "tcp", address)
+		conn, err := m.DialVia(ctx, profile.JumpHost, address)
 		return conn, address, err
 	}
-}
-
-// JumpSSHClient exposes the live SSH client for a connected tunnel (jump host).
-func (m *Manager) JumpSSHClient(jumpID string) (*ssh.Client, error) {
-	return m.jumpClient(jumpID)
-}
-
-func (m *Manager) jumpClient(jumpID string) (*ssh.Client, error) {
-	m.mu.Lock()
-	t, ok := m.tunnels[jumpID]
-	m.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("jump host %q is not connected", jumpID)
-	}
-	t.mu.Lock()
-	client := t.client
-	t.mu.Unlock()
-	if client == nil {
-		return nil, fmt.Errorf("jump host %q is reconnecting", jumpID)
-	}
-	return client, nil
 }
 
 func (m *Manager) securitySink(profileID string) securitySink {
