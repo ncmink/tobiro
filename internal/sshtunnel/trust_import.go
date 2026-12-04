@@ -170,5 +170,8 @@ func privateAtomic(path string, data []byte, check func() error) error {
 			return err
 		}
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }

@@ -1,12 +1,15 @@
 package sshtunnel
 
 import (
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/knownhosts"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
 	"tobiro/internal/sshtunnel/sshtest"
 )
 
@@ -64,8 +67,14 @@ func TestImportRestrictedAndConflictingRecordsAtomic(t *testing.T) {
 			t.Fatal("trust changed after refusal")
 		}
 	}
+	if runtime.GOOS == "windows" {
+		if _, err := os.Stat(dst); err != nil {
+			t.Fatalf("trust store: %v", err)
+		}
+		return
+	}
 	info, err := os.Stat(dst)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("trust store permissions")
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("trust store permissions: mode=%o err=%v", info.Mode().Perm(), err)
 	}
 }
