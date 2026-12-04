@@ -7,7 +7,6 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"tobiro/internal/domain"
@@ -73,12 +72,12 @@ func listen(forwards []domain.PortForward, dial remoteDialer, log *logging.Logge
 // describeBindError names the port, because "bind: address already in use" on
 // its own sends the reader looking at the wrong end of the tunnel.
 func describeBindError(spec domain.PortForward, err error) error {
-	if errors.Is(err, syscall.EADDRINUSE) {
+	if errors.Is(err, bindAddrInUse) {
 		return failf(FailLocalPortInUse,
 			"local port %d is already in use, so %s cannot be forwarded — close whatever is using it, or change the local port",
 			spec.LocalPort, spec.Remote())
 	}
-	if errors.Is(err, syscall.EACCES) {
+	if errors.Is(err, bindAccessDenied) {
 		return fmt.Errorf(
 			"local port %d needs administrator rights to listen on — choose a port above 1023",
 			spec.LocalPort)
