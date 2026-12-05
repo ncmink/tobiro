@@ -161,8 +161,8 @@ export function FillNativeLoginHotkey(profileID: string): $CancellablePromise<vo
 }
 
 /**
- * FrontendReady is called once the UI is listening. It may run a background
- * release check when due.
+ * FrontendReady is called once the UI is listening. It runs the daily release
+ * check at launch and keeps re-evaluating it while the app stays open.
  */
 export function FrontendReady(): $CancellablePromise<void> {
     return $Call.ByID(645226692);

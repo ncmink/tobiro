@@ -2,10 +2,12 @@ package update
 
 import "time"
 
-// AutoCheckMinInterval is how long to wait between automatic GitHub release checks.
-const AutoCheckMinInterval = 24 * time.Hour
+// AutoCheckPollInterval is how often a running app re-evaluates whether the
+// daily check is due, so a window left open across midnight still checks.
+const AutoCheckPollInterval = time.Hour
 
-// DueForAutoCheck reports whether an automatic check should run now.
+// DueForAutoCheck reports whether the automatic check has not run yet on
+// now's local calendar day.
 func DueForAutoCheck(lastCheckRFC3339 string, now time.Time) bool {
 	if lastCheckRFC3339 == "" {
 		return true
@@ -14,5 +16,10 @@ func DueForAutoCheck(lastCheckRFC3339 string, now time.Time) bool {
 	if err != nil {
 		return true
 	}
-	return !now.Before(last.Add(AutoCheckMinInterval))
+	if last.After(now) {
+		return true
+	}
+	ly, lm, ld := last.In(now.Location()).Date()
+	ny, nm, nd := now.Date()
+	return ly != ny || lm != nm || ld != nd
 }

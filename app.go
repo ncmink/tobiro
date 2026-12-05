@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -76,6 +77,9 @@ type App struct {
 	fillHotkeyMu          sync.Mutex
 	fillHotkeyStop        func()
 	fillHotkeyRegisterErr string
+
+	autoUpdateOnce sync.Once
+	updateChecking atomic.Bool
 }
 
 // NewApp builds the binding surface from already-wired services.

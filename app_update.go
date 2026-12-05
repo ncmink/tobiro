@@ -27,20 +27,37 @@ func (a *App) SetAutoCheckUpdates(enabled bool) error {
 	})
 }
 
-// FrontendReady is called once the UI is listening. It may run a background
-// release check when due.
+// FrontendReady is called once the UI is listening. It runs the daily release
+// check at launch and keeps re-evaluating it while the app stays open.
 func (a *App) FrontendReady() {
+	a.autoUpdateOnce.Do(func() {
+		go a.autoUpdateLoop()
+	})
+}
+
+func (a *App) autoUpdateLoop() {
+	a.maybeAutoCheckUpdate()
+	ticker := time.NewTicker(update.AutoCheckPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-ticker.C:
+			a.maybeAutoCheckUpdate()
+		}
+	}
+}
+
+func (a *App) maybeAutoCheckUpdate() {
 	var auto bool
 	a.store.Read(func(d *store.Data) {
 		auto = d.AutoCheckUpdates
 	})
-	if !auto {
+	if !auto || !a.dueForAutoUpdateCheck() {
 		return
 	}
-	if !a.dueForAutoUpdateCheck() {
-		return
-	}
-	go a.runUpdateCheck(false)
+	a.runUpdateCheck(false)
 }
 
 // CheckForUpdate opens the Wails update window and stages a newer release when
@@ -74,10 +91,13 @@ func (a *App) runUpdateCheck(interactive bool) {
 	if a.updater == nil || a.updater.State() == updater.StateUnconfigured {
 		return
 	}
-
-	a.recordUpdateCheck(time.Now())
+	if !a.updateChecking.CompareAndSwap(false, true) {
+		return
+	}
+	defer a.updateChecking.Store(false)
 
 	if interactive {
+		a.recordUpdateCheck(time.Now())
 		if err := a.updater.CheckAndInstall(context.Background()); err != nil {
 			log.Printf("update: %v", err)
 		}
@@ -85,9 +105,15 @@ func (a *App) runUpdateCheck(interactive bool) {
 	}
 
 	rel, err := a.updater.Check(context.Background())
-	if err != nil || rel == nil {
+	if err != nil {
+		a.log.Warn("Automatic update check failed, will retry later: %v", err)
 		return
 	}
+	a.recordUpdateCheck(time.Now())
+	if rel == nil {
+		return
+	}
+	a.log.Info("Update %s is available", rel.Version)
 	if err := a.updater.CheckAndInstall(context.Background()); err != nil {
 		log.Printf("update: %v", err)
 	}
