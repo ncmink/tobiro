@@ -29,7 +29,7 @@ import (
 )
 
 // appVersion is stamped into the Settings screen and release checks.
-const appVersion = "0.1.5"
+const appVersion = "0.1.6"
 
 // statusWatchInterval is how often connection status is re-read in the
 // background, so a dead tunnel shows as disconnected within a few seconds.
