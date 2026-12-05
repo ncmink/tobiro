@@ -15,6 +15,7 @@ import (
 	"tobiro/internal/domain"
 	"tobiro/internal/logging"
 	"tobiro/internal/publish/cloudflare"
+	ngrokconnector "tobiro/internal/publish/ngrok"
 	"tobiro/internal/security"
 )
 
@@ -25,17 +26,24 @@ const (
 	healthInterval       = 3 * time.Second
 )
 
-// Manager owns in-memory publication runtime and cloudflared child processes.
+// Manager owns in-memory publication runtime and connector children.
 type Manager struct {
-	profiles *ProfileService
-	secrets  *TunnelSecrets
-	log      *logging.Logger
+	profiles          *ProfileService
+	secrets           *TunnelSecrets
+	ngrokSecrets      *NgrokSecrets
+	rawSecrets        security.SecureCredentialStore
+	log               *logging.Logger
+	appVersion        string
+	ngrokAgentFactory ngrokconnector.AgentFactory
 
 	mu sync.Mutex
 	// runtimes keyed by published service id
 	runtimes map[string]*runtimeState
-	// owned children — at most one per service id in MVP
-	owned map[string]*ownedProcess
+	// owned cloudflared children — at most one per service id in MVP
+	owned           map[string]*ownedProcess
+	ngrokOwned      map[string]*ownedNgrok
+	ngrokGenCounter atomic.Uint64
+	ngrokQuickDrops map[string]int
 
 	appCtx context.Context
 }
@@ -46,27 +54,37 @@ type runtimeState struct {
 }
 
 type ownedProcess struct {
-	serviceID   string
-	tunnelID    string
-	executable  string
-	cmd         *exec.Cmd
-	cancel      context.CancelFunc
-	done        chan struct{}
+	serviceID    string
+	tunnelID     string
+	executable   string
+	cmd          *exec.Cmd
+	cancel       context.CancelFunc
+	done         chan struct{}
 	tokenCleanup func()
-	stopping    atomic.Bool
+	stopping     atomic.Bool
 	reconnectGen uint64
-	logs        *logBuffer
+	logs         *logBuffer
 }
 
 // NewManager wires publication services. Call Recover on startup and Shutdown on exit.
-func NewManager(profiles *ProfileService, secrets security.SecureCredentialStore, log *logging.Logger) *Manager {
+func NewManager(profiles *ProfileService, secrets security.SecureCredentialStore, appVersion string, log *logging.Logger) *Manager {
 	return &Manager{
-		profiles: profiles,
-		secrets:  NewTunnelSecrets(secrets, log),
-		log:      log,
-		runtimes: make(map[string]*runtimeState),
-		owned:    make(map[string]*ownedProcess),
+		profiles:        profiles,
+		secrets:         NewTunnelSecrets(secrets, log),
+		ngrokSecrets:    NewNgrokSecrets(secrets, log),
+		rawSecrets:      secrets,
+		appVersion:      appVersion,
+		log:             log,
+		runtimes:        make(map[string]*runtimeState),
+		owned:           make(map[string]*ownedProcess),
+		ngrokOwned:      make(map[string]*ownedNgrok),
+		ngrokQuickDrops: make(map[string]int),
 	}
+}
+
+// SetNgrokAgentFactory overrides ngrok agent construction (tests only).
+func (m *Manager) SetNgrokAgentFactory(factory ngrokconnector.AgentFactory) {
+	m.ngrokAgentFactory = factory
 }
 
 // BindAppContext supplies the application context used for background health loops.
@@ -138,11 +156,19 @@ func (m *Manager) Start(ctx context.Context, serviceID string) error {
 	if profile.PublicationAcknowledgedAt == nil {
 		return errors.New("publication risk must be acknowledged before starting")
 	}
-	if profile.TunnelRoutesAcknowledgedAt == nil {
-		return errors.New("imported tunnel route exposure must be acknowledged before starting")
-	}
 	if profile.ConsentConfigRevision != profile.ConfigRevision {
 		return errors.New("publication consent is outdated after a configuration change — acknowledge again before starting")
+	}
+	switch profile.Provider {
+	case domain.PublishProviderNgrok:
+		return m.startNgrok(ctx, profile)
+	case domain.PublishProviderCloudflare, "":
+		// continue below
+	default:
+		return fmt.Errorf("unknown publish provider %q", profile.Provider)
+	}
+	if profile.TunnelRoutesAcknowledgedAt == nil {
+		return errors.New("imported tunnel route exposure must be acknowledged before starting")
 	}
 	if !m.secrets.HasTunnelToken(profile.SecretRef) {
 		return errors.New("no tunnel token is stored for this publication")
@@ -336,6 +362,13 @@ func (m *Manager) scheduleReconnect(profile domain.PublishedServiceProfile, prev
 
 // Stop tears down the owned connector and cancels pending reconnect attempts.
 func (m *Manager) Stop(ctx context.Context, serviceID string) error {
+	profile, err := m.profiles.Get(serviceID)
+	if err != nil {
+		return err
+	}
+	if profile.Provider == domain.PublishProviderNgrok {
+		return m.stopNgrok(ctx, serviceID)
+	}
 	_ = ctx
 	m.mu.Lock()
 	child, ok := m.owned[serviceID]
@@ -395,9 +428,12 @@ func (m *Manager) Restart(ctx context.Context, serviceID string) error {
 
 // Shutdown stops every owned connector.
 func (m *Manager) Shutdown() {
-	ids := make([]string, 0)
-	m.mu.Lock();
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.owned)+len(m.ngrokOwned))
 	for id := range m.owned {
+		ids = append(ids, id)
+	}
+	for id := range m.ngrokOwned {
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
@@ -434,9 +470,33 @@ func (m *Manager) refreshHealth(ctx context.Context, serviceID string) {
 	}
 	m.mu.Unlock()
 
-	tunnel, tunnelDetail := observeTunnel(ctx, profile.MetricsListen, logs)
+	m.mu.Lock()
+	confirmed := ""
+	if rt := m.runtimes[serviceID]; rt != nil {
+		confirmed = rt.ConfirmedPublicURL
+	}
+	procRunning := false
+	if profile.Provider == domain.PublishProviderNgrok {
+		procRunning = m.ngrokRunning(serviceID)
+	} else if child != nil && child.cmd != nil {
+		procRunning = !child.stopping.Load()
+	}
+	m.mu.Unlock()
+
+	var tunnel domain.TunnelConnectivity
+	var tunnelDetail string
+	if profile.Provider == domain.PublishProviderNgrok {
+		if procRunning {
+			tunnel = domain.TunnelConnected
+			tunnelDetail = "ngrok session active"
+		} else {
+			tunnel = domain.TunnelUnknown
+		}
+	} else {
+		tunnel, tunnelDetail = observeTunnel(ctx, profile.MetricsListen, logs)
+	}
 	origin, originDetail := observeOrigin(ctx, profile)
-	public, publicDetail := observePublic(ctx, profile)
+	public, publicDetail := observePublic(ctx, profile, confirmed)
 
 	m.mu.Lock()
 	m.updateRuntimeLocked(serviceID, func(rt *runtimeState) {
@@ -471,12 +531,13 @@ func (m *Manager) healthLoop(serviceID string) {
 			return
 		case <-ticker.C:
 			m.mu.Lock()
-			child, running := m.owned[serviceID]
-			if !running || child == nil || child.stopping.Load() {
-				m.mu.Unlock()
+			cf, cfOK := m.owned[serviceID]
+			ng := m.ngrokOwned[serviceID]
+			active := (cfOK && cf != nil && !cf.stopping.Load()) || (ng != nil && !ng.stopping.Load())
+			m.mu.Unlock()
+			if !active {
 				return
 			}
-			m.mu.Unlock()
 
 			m.refreshHealth(ctx, serviceID)
 		}
@@ -521,11 +582,6 @@ func (m *Manager) UpdateProfile(id string, in domain.PublishedServiceInput) (dom
 // DeleteProfile removes a profile.
 func (m *Manager) DeleteProfile(id string) error { return m.profiles.Delete(id) }
 
-// RecordConsent stores publication acknowledgement for the active revision.
-func (m *Manager) RecordConsent(id string, tunnelRoutesAck bool) error {
-	return m.profiles.RecordPublicationConsent(id, tunnelRoutesAck)
-}
-
 // HasTunnelToken reports whether a connector token is stored.
 func (m *Manager) HasTunnelToken(serviceID string) bool {
 	p, err := m.profiles.Get(serviceID)
@@ -544,16 +600,49 @@ func (m *Manager) DeleteTunnelToken(secretRef string) error {
 func (m *Manager) IsRunning(serviceID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.ngrokRunning(serviceID) {
+		return true
+	}
 	child, ok := m.owned[serviceID]
 	return ok && child != nil && child.cmd != nil && !child.stopping.Load()
 }
 
+// HasNgrokAuthtoken reports whether the shared ngrok account token is stored.
+func (m *Manager) HasNgrokAuthtoken() bool { return m.ngrokSecrets.HasAuthtoken() }
+
+// SetNgrokAuthtoken stores the shared ngrok account token.
+func (m *Manager) SetNgrokAuthtoken(token string) error {
+	if m.anyNgrokActive() {
+		return errors.New("stop all ngrok publications before changing the authtoken")
+	}
+	return m.ngrokSecrets.SetAuthtoken(token)
+}
+
+// DeleteNgrokAuthtoken removes the shared ngrok account token.
+func (m *Manager) DeleteNgrokAuthtoken() error {
+	if m.anyNgrokActive() {
+		return errors.New("stop all ngrok publications before removing the authtoken")
+	}
+	return m.ngrokSecrets.DeleteAuthtoken()
+}
+
 // RefreshHealth updates health observations immediately.
-func (m *Manager) RefreshHealth(ctx context.Context, serviceID string) { m.refreshHealth(ctx, serviceID) }
+func (m *Manager) RefreshHealth(ctx context.Context, serviceID string) {
+	m.refreshHealth(ctx, serviceID)
+}
 
 // VerifyPublicEndpoint runs an explicit public HTTPS probe.
 func (m *Manager) VerifyPublicEndpoint(ctx context.Context, profile domain.PublishedServiceProfile) (domain.PublicVerification, string) {
-	return observePublic(ctx, profile)
+	confirmed := ""
+	if status, err := m.Status(profile.ID); err == nil {
+		confirmed = status.Runtime.ConfirmedPublicURL
+	}
+	return observePublic(ctx, profile, confirmed)
+}
+
+// RecordPublicationConsent stamps acknowledgement; tunnelRoutesAck is Cloudflare-only.
+func (m *Manager) RecordConsent(id string, tunnelRoutesAck, exposureScopeAck bool) error {
+	return m.profiles.RecordPublicationConsent(id, tunnelRoutesAck, exposureScopeAck)
 }
 
 func (m *Manager) updateRuntimeLocked(serviceID string, fn func(*runtimeState)) {

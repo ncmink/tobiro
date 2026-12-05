@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 
 import AppModal from '@/components/AppModal.vue'
 import IngressValidateHint from '@/components/IngressValidateHint.vue'
+import { OpenNgrokAuthtokenDashboard, SetNgrokAuthtoken } from '@/api'
 import { domain } from '@/lib/bindings'
+import { errorMessage } from '@/lib/state'
 import type { main } from '@/lib/bindings'
 
 const props = defineProps<{
@@ -35,9 +37,28 @@ const token = ref('')
 const autoFetchToken = ref(false)
 const editTunnel = ref(false)
 
+const wholeOrigin = ref(false)
+const replaceNgrokToken = ref(false)
+const ngrokToken = ref('')
+const ngrokError = ref('')
+
 const submitted = ref(false)
 
+const isNgrok = computed(() => props.service.provider === domain.PublishProvider.PublishProviderNgrok)
+
+async function openNgrokDashboard() {
+  ngrokError.value = ''
+  try {
+    await OpenNgrokAuthtokenDashboard()
+  } catch (e) {
+    ngrokError.value = errorMessage(e)
+  }
+}
+
 function originFor(s: main.PublishedServiceView): string {
+  if (s.provider === domain.PublishProvider.PublishProviderNgrok) {
+    return `http://${s.originHost || '127.0.0.1'}:${s.originPort || 80}`
+  }
   return s.originUrl || `http://${s.originHost}:${s.originPort || 80}${s.originPath || ''}`
 }
 
@@ -59,6 +80,10 @@ function reset(s: main.PublishedServiceView) {
   token.value = ''
   autoFetchToken.value = false
   editTunnel.value = false
+  wholeOrigin.value = s.exposureScope === domain.ExposureScope.ExposureWholeOrigin
+  replaceNgrokToken.value = false
+  ngrokToken.value = ''
+  ngrokError.value = ''
   submitted.value = false
 }
 
@@ -82,17 +107,22 @@ const errors = computed(() => {
   try {
     const u = new URL(originUrl.value.trim())
     const host = u.hostname
-    if (u.protocol !== 'http:') out.origin = 'Use plain http:// — cloudflared terminates TLS at the edge.'
+    if (u.protocol !== 'http:') out.origin = 'Use plain http:// — TLS is terminated at the public edge.'
     else if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host))
       out.origin = 'Only loopback origins are allowed (127.0.0.1 or localhost).'
   } catch {
     out.origin = 'Enter a full URL, e.g. http://127.0.0.1:8788'
   }
+  if (/[?#\s]/.test(publicPath.value)) out.path = 'Path cannot contain spaces, ? or #.'
+  if (isNgrok.value) {
+    if (!props.service.hasNgrokAuthtoken && !ngrokToken.value.trim())
+      out.token = 'Paste your ngrok authtoken.'
+    return out
+  }
   const host = publicHost.value.trim()
   if (!host) out.host = 'Public hostname is required.'
   else if (!/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host) || !host.includes('.'))
     out.host = 'Enter a hostname only, without https:// or a path.'
-  if (/[?#\s]/.test(publicPath.value)) out.path = 'Path cannot contain spaces, ? or #.'
   if (!UUID_RE.test(tunnelId.value.trim())) out.tunnel = 'Tunnel UUID looks invalid.'
   const needsToken = replaceToken.value || !props.service.hasTunnelToken
   if (needsToken && !token.value.trim() && !autoFetchToken.value)
@@ -107,43 +137,106 @@ function showError(key: keyof typeof errors.value) {
 }
 
 const publicPreview = computed(() => {
+  const path = normalisePath(publicPath.value)
+  const suffix = path === '/' ? '' : path
+  if (isNgrok.value) {
+    const live = props.service.effectivePublicUrl?.trim()
+    if (live) {
+      try {
+        const u = new URL(live)
+        return `${u.origin}${suffix}`
+      } catch {
+        return live
+      }
+    }
+    return `https://<assigned-on-start>${suffix}`
+  }
   const host = publicHost.value.trim().toLowerCase()
   if (!host) return ''
-  const path = normalisePath(publicPath.value)
-  return `https://${host}${path === '/' ? '' : path}`
+  return `https://${host}${suffix}`
 })
+
+const currentWholeOrigin = computed(() => props.service.exposureScope === domain.ExposureScope.ExposureWholeOrigin)
 
 const changed = computed(() => {
   const s = props.service
   return {
     name: name.value.trim() !== s.name,
     origin: originUrl.value.trim() !== originFor(s),
-    host: publicHost.value.trim().toLowerCase() !== s.publicHostname,
+    host: !isNgrok.value && publicHost.value.trim().toLowerCase() !== s.publicHostname,
     path: normalisePath(publicPath.value) !== normalisePath(s.publicPath || '/'),
-    tunnel: tunnelId.value.trim() !== s.tunnelId,
-    config: configPath.value.trim() !== (s.tunnelConfigPath ?? ''),
+    tunnel: !isNgrok.value && tunnelId.value.trim() !== s.tunnelId,
+    config: !isNgrok.value && configPath.value.trim() !== (s.tunnelConfigPath ?? ''),
+    exposure: isNgrok.value && wholeOrigin.value !== currentWholeOrigin.value,
     autoReconnect: autoReconnect.value !== !!s.autoReconnect,
     startAtLaunch: startAtLaunch.value !== !!s.startAtLaunch,
     token: replaceToken.value && (!!token.value.trim() || autoFetchToken.value),
+    ngrokToken: isNgrok.value && !!ngrokToken.value.trim(),
   }
 })
 
 const dirty = computed(() => Object.values(changed.value).some(Boolean))
 const sensitiveChange = computed(
   () =>
-    changed.value.origin || changed.value.host || changed.value.path || changed.value.tunnel || changed.value.config,
+    changed.value.origin ||
+    changed.value.host ||
+    changed.value.path ||
+    changed.value.tunnel ||
+    changed.value.config ||
+    changed.value.exposure,
 )
 
-function submit() {
+async function submit() {
   submitted.value = true
   if (!valid.value || !dirty.value || props.saving) return
   const s = props.service
   const o = parseOrigin(originUrl.value)
+
+  if (isNgrok.value) {
+    ngrokError.value = ''
+    const pastedNgrok = ngrokToken.value.trim()
+    if (pastedNgrok) {
+      try {
+        await SetNgrokAuthtoken(pastedNgrok)
+      } catch (e) {
+        ngrokError.value = errorMessage(e)
+        return
+      }
+    }
+    const path = normalisePath(publicPath.value)
+    emit('save', {
+      name: name.value.trim(),
+      provider: domain.PublishProvider.PublishProviderNgrok,
+      tunnelId: '',
+      tunnelName: '',
+      authMode: domain.TunnelAuthMode.TunnelAuthRemotelyManagedToken,
+      originHost: o.originHost,
+      originPort: o.originPort,
+      originPath: path === '/' ? '' : path,
+      publicHostname: '',
+      publicPath: path,
+      cloudflaredPath: '',
+      tunnelConfigPath: '',
+      metricsListen: '',
+      ngrokDomainMode: s.ngrokDomainMode ?? domain.NgrokDomainMode.NgrokDomainAssigned,
+      ngrokEndpointUrl: s.ngrokEndpointUrl ?? '',
+      exposureScope: wholeOrigin.value
+        ? domain.ExposureScope.ExposureWholeOrigin
+        : domain.ExposureScope.ExposurePathOnly,
+      autoReconnect: autoReconnect.value,
+      startAtLaunch: startAtLaunch.value,
+      notes: s.notes ?? '',
+      tunnelToken: '',
+      fetchTunnelToken: false,
+    })
+    return
+  }
+
   const pasted = token.value.trim()
   const needsToken = replaceToken.value || !s.hasTunnelToken
   emit('save', {
     name: name.value.trim(),
-    provider: domain.PublishProvider.PublishProviderCloudflare,
+    provider: s.provider ?? domain.PublishProvider.PublishProviderCloudflare,
     tunnelId: tunnelId.value.trim(),
     tunnelName: s.tunnelName ?? '',
     authMode: domain.TunnelAuthMode.TunnelAuthRemotelyManagedToken,
@@ -155,6 +248,9 @@ function submit() {
     cloudflaredPath: s.cloudflaredPath ?? '',
     tunnelConfigPath: configPath.value.trim(),
     metricsListen: s.metricsListen ?? '',
+    ngrokDomainMode: s.ngrokDomainMode ?? domain.NgrokDomainMode.NgrokDomainAssigned,
+    ngrokEndpointUrl: s.ngrokEndpointUrl ?? '',
+    exposureScope: s.exposureScope ?? domain.ExposureScope.ExposurePathOnly,
     autoReconnect: autoReconnect.value,
     startAtLaunch: startAtLaunch.value,
     notes: s.notes ?? '',
@@ -211,7 +307,29 @@ function fieldClass(err?: string, mono = false) {
           <p v-if="showError('origin')" class="mt-1 text-xs text-bad">{{ showError('origin') }}</p>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-[1fr_9rem]">
+        <div v-if="isNgrok">
+          <label class="mb-1.5 flex items-center gap-2 text-sm font-medium text-ink" for="pub-ngrok-path">
+            Published path
+            <span v-if="changed.path" class="rounded-full bg-brand/15 px-1.5 text-[10px] text-brand">edited</span>
+          </label>
+          <input
+            id="pub-ngrok-path"
+            v-model="publicPath"
+            spellcheck="false"
+            placeholder="/mcp"
+            :class="fieldClass(showError('path'), true)"
+          />
+          <p v-if="showError('path')" class="mt-1 text-xs text-bad">{{ showError('path') }}</p>
+          <label class="mt-3 flex cursor-pointer items-start gap-2 text-sm text-ink">
+            <input v-model="wholeOrigin" type="checkbox" class="mt-1" />
+            <span>
+              Expose the entire local port (all paths)
+              <span v-if="changed.exposure" class="ml-1 rounded-full bg-brand/15 px-1.5 text-[10px] text-brand">edited</span>
+            </span>
+          </label>
+        </div>
+
+        <div v-if="!isNgrok" class="grid gap-3 sm:grid-cols-[1fr_9rem]">
           <div>
             <label class="mb-1.5 flex items-center gap-2 text-sm font-medium text-ink" for="pub-host">
               Public hostname
@@ -221,7 +339,7 @@ function fieldClass(err?: string, mono = false) {
               id="pub-host"
               v-model="publicHost"
               spellcheck="false"
-              placeholder="travosis-mcp.biebie.net"
+              placeholder="api.example.com"
               :class="fieldClass(showError('host'))"
             />
           </div>
@@ -234,12 +352,12 @@ function fieldClass(err?: string, mono = false) {
               id="pub-path"
               v-model="publicPath"
               spellcheck="false"
-              placeholder="/"
+              placeholder="/mcp"
               :class="fieldClass(showError('path'), true)"
             />
           </div>
         </div>
-        <p v-if="showError('host') || showError('path')" class="text-xs text-bad">
+        <p v-if="!isNgrok && (showError('host') || showError('path'))" class="text-xs text-bad">
           {{ showError('host') || showError('path') }}
         </p>
         <p
@@ -250,7 +368,7 @@ function fieldClass(err?: string, mono = false) {
           {{ publicPreview }}
         </p>
 
-        <div class="border-t border-line pt-3">
+        <div v-if="!isNgrok" class="border-t border-line pt-3">
           <IngressValidateHint
             v-model:config-path="configPath"
             editable
@@ -268,12 +386,46 @@ function fieldClass(err?: string, mono = false) {
           v-if="sensitiveChange"
           class="rounded-xl border border-info/30 bg-info/10 px-3 py-2 text-xs text-info"
         >
-          Changing the origin, public URL, tunnel, or config file requires acknowledging publication risks again before the next
-          start. Make sure the Cloudflare route matches.
+          You'll review exposure again before the next start.
         </div>
       </section>
 
-      <section class="space-y-3 rounded-2xl border border-line bg-surface-0/40 p-4">
+      <section v-if="isNgrok" class="space-y-3 rounded-2xl border border-line bg-surface-0/40 p-4">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-ink-faint">ngrok account</h3>
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-medium text-ink">Authtoken</p>
+            <p class="mt-0.5 text-xs" :class="service.hasNgrokAuthtoken ? 'text-ok' : 'text-bad'">
+              {{ service.hasNgrokAuthtoken ? 'Saved in Keychain' : 'Missing — the service cannot start' }}
+            </p>
+          </div>
+          <button
+            v-if="service.hasNgrokAuthtoken"
+            type="button"
+            class="btn-ghost shrink-0 text-xs"
+            @click="((replaceNgrokToken = !replaceNgrokToken), (ngrokToken = ''))"
+          >
+            {{ replaceNgrokToken ? 'Keep current' : 'Replace' }}
+          </button>
+        </div>
+        <div v-if="replaceNgrokToken || !service.hasNgrokAuthtoken" class="space-y-2">
+          <button type="button" class="btn-ghost -ml-1 px-2 py-0.5 text-xs text-brand" @click="openNgrokDashboard">
+            Open ngrok authtoken page
+          </button>
+          <input
+            v-model="ngrokToken"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Paste from the ngrok dashboard"
+            :class="fieldClass(showError('token'), true)"
+          />
+          <p v-if="showError('token')" class="text-xs text-bad">{{ showError('token') }}</p>
+        </div>
+        <p v-if="ngrokError" class="text-xs text-bad">{{ ngrokError }}</p>
+      </section>
+
+      <section v-else class="space-y-3 rounded-2xl border border-line bg-surface-0/40 p-4">
         <h3 class="text-xs font-semibold uppercase tracking-wide text-ink-faint">Cloudflare tunnel</h3>
 
         <div class="flex items-start justify-between gap-3">
@@ -339,14 +491,19 @@ function fieldClass(err?: string, mono = false) {
         <label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
           <span>
             <span class="block text-sm text-ink">Auto reconnect</span>
-            <span class="block text-xs text-ink-faint">Restart cloudflared with backoff if it exits unexpectedly.</span>
+            <span class="block text-xs text-ink-faint">
+              {{
+                isNgrok
+                  ? 'Reconnect if it drops.'
+                  : 'Restart cloudflared if it exits.'
+              }}
+            </span>
           </span>
           <input v-model="autoReconnect" type="checkbox" class="h-4 w-4" />
         </label>
         <label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
           <span>
             <span class="block text-sm text-ink">Start when Tobiro launches</span>
-            <span class="block text-xs text-ink-faint">Only after publication risks are acknowledged.</span>
           </span>
           <input v-model="startAtLaunch" type="checkbox" class="h-4 w-4" />
         </label>

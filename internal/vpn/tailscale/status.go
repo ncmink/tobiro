@@ -3,7 +3,10 @@ package tailscale
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"tobiro/internal/domain"
 )
@@ -13,15 +16,35 @@ type userProfile struct {
 	DisplayName string `json:"DisplayName"`
 }
 
+type peerNode struct {
+	HostName       string    `json:"HostName"`
+	DNSName        string    `json:"DNSName"`
+	OS             string    `json:"OS"`
+	UserID         int64     `json:"UserID"`
+	TailscaleIPs   []string  `json:"TailscaleIPs"`
+	CurAddr        string    `json:"CurAddr"`
+	Relay          string    `json:"Relay"`
+	PeerRelay      string    `json:"PeerRelay"`
+	RxBytes        int64     `json:"RxBytes"`
+	TxBytes        int64     `json:"TxBytes"`
+	LastSeen       time.Time `json:"LastSeen"`
+	Online         bool      `json:"Online"`
+	ExitNode       bool      `json:"ExitNode"`
+	ExitNodeOption bool      `json:"ExitNodeOption"`
+	Active         bool      `json:"Active"`
+	ShareeNode     bool      `json:"ShareeNode"`
+	PrimaryRoutes  []string  `json:"PrimaryRoutes"`
+	Tags           []string  `json:"Tags"`
+}
+
 type statusPayload struct {
-	BackendState string   `json:"BackendState"`
-	TailscaleIPs []string `json:"TailscaleIPs"`
-	Self         *struct {
-		TailscaleIPs []string `json:"TailscaleIPs"`
-		Online       bool     `json:"Online"`
-		UserID       int64    `json:"UserID"`
-	} `json:"Self"`
-	User map[string]userProfile `json:"User"`
+	Version        string                 `json:"Version"`
+	BackendState   string                 `json:"BackendState"`
+	TailscaleIPs   []string               `json:"TailscaleIPs"`
+	MagicDNSSuffix string                 `json:"MagicDNSSuffix"`
+	Self           *peerNode              `json:"Self"`
+	Peer           map[string]peerNode    `json:"Peer"`
+	User           map[string]userProfile `json:"User"`
 }
 
 type statusReading struct {
@@ -172,6 +195,213 @@ func loginName(payload statusPayload) string {
 		}
 	}
 	return ""
+}
+
+// devicesFromStatus lists this machine, then peers, in the same order as
+// `tailscale status`. Mullvad location exit nodes and nodes shared into the
+// tailnet are omitted, matching the CLI.
+func devicesFromStatus(raw string) []domain.TailscaleDevice {
+	var payload statusPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.BackendState != "Running" {
+		return nil
+	}
+	devices := make([]domain.TailscaleDevice, 0, 1+len(payload.Peer))
+	if payload.Self != nil {
+		devices = append(devices, deviceFromNode(*payload.Self, payload, true))
+	}
+	peers := make([]peerNode, 0, len(payload.Peer))
+	for _, ps := range payload.Peer {
+		if ps.ShareeNode || strings.HasSuffix(ps.DNSName, "mullvad.ts.net.") {
+			continue
+		}
+		peers = append(peers, ps)
+	}
+	sort.SliceStable(peers, func(i, j int) bool {
+		return comparePeers(peers[i], peers[j]) < 0
+	})
+	for _, ps := range peers {
+		devices = append(devices, deviceFromNode(ps, payload, false))
+	}
+	return devices
+}
+
+func deviceFromNode(ps peerNode, payload statusPayload, self bool) domain.TailscaleDevice {
+	login := deviceLogin(ps, payload.User)
+	d := domain.TailscaleDevice{
+		IP:         deviceIP(ps.TailscaleIPs),
+		IPv6:       firstIPv6(ps.TailscaleIPs),
+		Name:       deviceName(ps, payload.MagicDNSSuffix),
+		DNSName:    strings.TrimSuffix(ps.DNSName, "."),
+		Owner:      shortLogin(login),
+		OwnerLogin: login,
+		OS:         ps.OS,
+		Online:     ps.Online || self,
+		Self:       self,
+		ExitNode:   ps.ExitNodeOption,
+		Subnets:    nonEmpty(ps.PrimaryRoutes),
+		Tags:       nonEmpty(ps.Tags),
+		Status:     formatPeerStatus(ps),
+	}
+	if self {
+		d.Version = shortVersion(payload.Version)
+	}
+	if !d.Online && !ps.LastSeen.IsZero() {
+		d.LastSeen = ps.LastSeen.UTC().Format(time.RFC3339)
+	}
+	return d
+}
+
+// shortVersion trims the daemon's long version ("1.104.7-t1234-g…") to the release.
+func shortVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if i := strings.Index(v, "-"); i > 0 {
+		return v[:i]
+	}
+	return v
+}
+
+func firstIPv6(ips []string) string {
+	for _, ip := range ips {
+		if ip = strings.TrimSpace(ip); strings.Contains(ip, ":") {
+			return ip
+		}
+	}
+	return ""
+}
+
+func nonEmpty(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func deviceIP(ips []string) string {
+	if ip := firstIPv4(ips); ip != "" {
+		return ip
+	}
+	if len(ips) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(ips[0])
+}
+
+func deviceName(ps peerNode, suffix string) string {
+	suffix = strings.TrimSpace(suffix)
+	if ps.DNSName != "" && suffix != "" && strings.HasSuffix(ps.DNSName, suffix) {
+		base := strings.TrimSuffix(strings.TrimSuffix(ps.DNSName, suffix), ".")
+		if base != "" {
+			return base
+		}
+	}
+	if name := strings.TrimSpace(ps.HostName); name != "" {
+		return name
+	}
+	return strings.Trim(ps.DNSName, ".")
+}
+
+func deviceLogin(ps peerNode, users map[string]userProfile) string {
+	if ps.UserID == 0 || users == nil {
+		return ""
+	}
+	u, ok := users[strconv.FormatInt(ps.UserID, 10)]
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(u.LoginName)
+}
+
+func shortLogin(login string) string {
+	if i := strings.Index(login, "@"); i >= 0 {
+		return login[:i+1]
+	}
+	return login
+}
+
+func comparePeers(a, b peerNode) int {
+	if a.DNSName != b.DNSName {
+		return strings.Compare(a.DNSName, b.DNSName)
+	}
+	if a.HostName != b.HostName {
+		return strings.Compare(a.HostName, b.HostName)
+	}
+	return strings.Compare(deviceIP(a.TailscaleIPs), deviceIP(b.TailscaleIPs))
+}
+
+// formatPeerStatus matches the Status column of `tailscale status`.
+func formatPeerStatus(ps peerNode) string {
+	anyTraffic := ps.TxBytes != 0 || ps.RxBytes != 0
+	offline := ""
+	if !ps.Online {
+		offline = "; offline" + lastSeenSuffix(ps.LastSeen)
+	}
+	var b strings.Builder
+	if !ps.Active {
+		switch {
+		case ps.ExitNode:
+			b.WriteString("idle; exit node")
+			b.WriteString(offline)
+		case ps.ExitNodeOption:
+			b.WriteString("idle; offers exit node")
+			b.WriteString(offline)
+		case anyTraffic:
+			b.WriteString("idle")
+			b.WriteString(offline)
+		case !ps.Online:
+			b.WriteString(strings.TrimPrefix(offline, "; "))
+		default:
+			b.WriteString("-")
+		}
+	} else {
+		b.WriteString("active; ")
+		if ps.ExitNode {
+			b.WriteString("exit node; ")
+		} else if ps.ExitNodeOption {
+			b.WriteString("offers exit node; ")
+		}
+		switch {
+		case ps.Relay != "" && ps.CurAddr == "" && ps.PeerRelay == "":
+			fmt.Fprintf(&b, "relay %q", ps.Relay)
+		case ps.CurAddr != "":
+			fmt.Fprintf(&b, "direct %s", ps.CurAddr)
+		case ps.PeerRelay != "":
+			fmt.Fprintf(&b, "peer-relay %s", ps.PeerRelay)
+		}
+		if !ps.Online {
+			b.WriteString(offline)
+		}
+	}
+	status := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(b.String()), ";"))
+	if anyTraffic {
+		status += fmt.Sprintf(", tx %d rx %d", ps.TxBytes, ps.RxBytes)
+	}
+	if status == "" {
+		return "-"
+	}
+	return status
+}
+
+func lastSeenSuffix(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := time.Since(t)
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return ", last seen just now"
+	case d < time.Hour:
+		return fmt.Sprintf(", last seen %dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf(", last seen %dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf(", last seen %dd ago", int(d.Hours()/24))
+	}
 }
 
 func firstIPv4(ips []string) string {

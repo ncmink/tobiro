@@ -214,6 +214,7 @@ export interface PublicationConsentInput {
     "serviceId": string;
     "acknowledgePublication": boolean;
     "acknowledgeTunnelRoutes": boolean;
+    "acknowledgeExposureScope": boolean;
 }
 
 /**
@@ -280,6 +281,9 @@ export interface PublishedServiceInputView {
     "autoReconnect": boolean;
     "startAtLaunch": boolean;
     "notes": string;
+    "ngrokDomainMode": domain$0.NgrokDomainMode;
+    "ngrokEndpointUrl": string;
+    "exposureScope": domain$0.ExposureScope;
 
     /**
      * TunnelToken is write-only. Empty on edit means keep the stored token unless
@@ -305,6 +309,11 @@ export interface PublishedServiceRuntimeView {
     "detail"?: string;
     "error"?: string;
     "startedAt"?: string | null;
+
+    /**
+     * ConfirmedPublicURL is set at runtime when the connector reports the public HTTPS URL.
+     */
+    "confirmedPublicUrl"?: string;
     "logTail": string[] | null;
 }
 
@@ -378,12 +387,38 @@ export interface PublishedServiceView {
      * may expose additional dashboard routes Tobiro does not inspect.
      */
     "tunnelRoutesAcknowledgedAt"?: string | null;
+
+    /**
+     * ExposureScopeAcknowledgedAt records consent to the chosen ngrok exposure scope.
+     */
+    "exposureScopeAcknowledgedAt"?: string | null;
+
+    /**
+     * NgrokDomainMode is assigned (default) or explicit HTTPS base URL.
+     */
+    "ngrokDomainMode"?: domain$0.NgrokDomainMode;
+
+    /**
+     * NgrokEndpointURL is the explicit https base when NgrokDomainMode is explicit.
+     */
+    "ngrokEndpointUrl"?: string;
+
+    /**
+     * ExposureScope limits forwarded paths for ngrok (path_only default).
+     */
+    "exposureScope"?: domain$0.ExposureScope;
     "notes"?: string;
     "createdAt": string;
     "updatedAt": string;
     "hasTunnelToken": boolean;
+    "hasNgrokAuthtoken": boolean;
     "originUrl": string;
     "publicUrl": string;
+
+    /**
+     * EffectivePublicURL prefers runtime-confirmed ngrok URL when available.
+     */
+    "effectivePublicUrl": string;
     "consentCurrent": boolean;
 
     /**

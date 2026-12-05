@@ -1,7 +1,15 @@
 # Published Services (P2)
 
-Tobiro can run a local **cloudflared** connector for a user-owned Cloudflare Named
-Tunnel. This is **generic service publishing** — not part of `VPNProfile`.
+Tobiro can expose loopback HTTP services through **Cloudflare Named Tunnel**
+(cloudflared) or **ngrok BYOA** (embedded Go agent SDK). This is **generic service
+publishing** — not part of `VPNProfile`.
+
+> **ngrok:** Assigned-domain mode, path-only exposure default, shared authtoken in the
+> OS store (`tobiro/ngrok/authtoken`). Design and rollout evidence:
+> [ngrok-provider-design.md](ngrok-provider-design.md),
+> [ngrok-provider-plan.md](ngrok-provider-plan.md),
+> [ngrok-provider-progress.md](ngrok-provider-progress.md). Live MCP / ToS sign-off rows
+> may still be open in the progress ledger.
 
 ## What Tobiro owns
 

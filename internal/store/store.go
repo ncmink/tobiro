@@ -21,7 +21,8 @@ const (
 
 	// schemaVer 3 added update check preferences.
 	// schemaVer 4 added published service profiles (metadata only; no secrets).
-	schemaVer = 4
+	// schemaVer 5 added ngrok provider fields on published services.
+	schemaVer = 5
 )
 
 // Data is the on-disk document.

@@ -261,6 +261,19 @@ export interface CredentialView {
 }
 
 /**
+ * ExposureScope limits what paths ngrok may forward to the origin.
+ */
+export enum ExposureScope {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ExposurePathOnly = "path_only",
+    ExposureWholeOrigin = "whole_origin",
+};
+
+/**
  * GroupView is one group as the dashboard sees it.
  */
 export interface GroupView {
@@ -303,6 +316,19 @@ export interface NetworkDiagnosis {
     "summary": string;
     "detail": string;
 }
+
+/**
+ * NgrokDomainMode selects assigned vs explicit public base URL.
+ */
+export enum NgrokDomainMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    NgrokDomainAssigned = "assigned",
+    NgrokDomainExplicit = "explicit",
+};
 
 /**
  * OriginAvailability is whether the configured loopback origin answers probes.
@@ -460,6 +486,11 @@ export enum PublishProvider {
      */
     $zero = "",
 
+    /**
+     * PublishProviderNgrok uses the embedded ngrok Go agent (BYOA).
+     */
+    PublishProviderNgrok = "ngrok",
+
     PublishProviderCloudflare = "cloudflare",
 };
 
@@ -601,6 +632,43 @@ export interface StartupState {
 export interface Tag {
     "key": string;
     "value": string;
+}
+
+/**
+ * TailscaleDevice is one machine from `tailscale status` for the tailnet
+ * that is active on this connection.
+ */
+export interface TailscaleDevice {
+    "ip": string;
+    "ipv6": string;
+    "name": string;
+    "dnsName": string;
+
+    /**
+     * Owner is the login trimmed to "user@" like the CLI; OwnerLogin is the full login.
+     */
+    "owner": string;
+    "ownerLogin": string;
+    "os": string;
+    "version": string;
+    "online": boolean;
+    "self": boolean;
+    "exitNode": boolean;
+    "subnets": string[] | null;
+    "tags": string[] | null;
+    "lastSeen": string;
+    "status": string;
+}
+
+/**
+ * TailscaleDevices is the device list for one Tailscale connection.
+ * Known is false when status could not be read. Devices is empty when this
+ * connection's tailnet is not the one currently up.
+ */
+export interface TailscaleDevices {
+    "known": boolean;
+    "detail": string;
+    "devices": TailscaleDevice[] | null;
 }
 
 /**

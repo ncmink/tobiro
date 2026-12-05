@@ -13,7 +13,7 @@ import (
 
 func TestDetectMissingCloudflared(t *testing.T) {
 	st, _ := store.Open(t.TempDir() + "/data.json")
-	mgr := NewManager(NewProfileService(st), security.NewMemoryStore("test"), logging.New())
+	mgr := NewManager(NewProfileService(st), security.NewMemoryStore("test"), "test", logging.New())
 	_, err := mgr.DetectCloudflared(context.Background(), "/no/such/cloudflared")
 	if err == nil {
 		t.Fatal("expected error")

@@ -82,6 +82,15 @@ type PublishedServiceProfile struct {
 	// TunnelRoutesAcknowledgedAt records that the user knows an imported tunnel
 	// may expose additional dashboard routes Tobiro does not inspect.
 	TunnelRoutesAcknowledgedAt *time.Time `json:"tunnelRoutesAcknowledgedAt,omitempty"`
+	// ExposureScopeAcknowledgedAt records consent to the chosen ngrok exposure scope.
+	ExposureScopeAcknowledgedAt *time.Time `json:"exposureScopeAcknowledgedAt,omitempty"`
+
+	// NgrokDomainMode is assigned (default) or explicit HTTPS base URL.
+	NgrokDomainMode NgrokDomainMode `json:"ngrokDomainMode,omitempty"`
+	// NgrokEndpointURL is the explicit https base when NgrokDomainMode is explicit.
+	NgrokEndpointURL string `json:"ngrokEndpointUrl,omitempty"`
+	// ExposureScope limits forwarded paths for ngrok (path_only default).
+	ExposureScope ExposureScope `json:"exposureScope,omitempty"`
 
 	Notes     string    `json:"notes,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -147,6 +156,10 @@ type PublishedServiceInput struct {
 	AutoReconnect    bool            `json:"autoReconnect"`
 	StartAtLaunch    bool            `json:"startAtLaunch"`
 	Notes            string          `json:"notes"`
+
+	NgrokDomainMode  NgrokDomainMode `json:"ngrokDomainMode"`
+	NgrokEndpointURL string          `json:"ngrokEndpointUrl"`
+	ExposureScope    ExposureScope   `json:"exposureScope"`
 }
 
 // Normalise trims fields and applies defaults.
@@ -162,6 +175,7 @@ func (in PublishedServiceInput) Normalise() PublishedServiceInput {
 	in.TunnelConfigPath = strings.TrimSpace(in.TunnelConfigPath)
 	in.MetricsListen = strings.TrimSpace(in.MetricsListen)
 	in.Notes = strings.TrimSpace(in.Notes)
+	normaliseNgrok(&in)
 
 	if in.OriginHost == "" {
 		in.OriginHost = defaultLoopbackHost
@@ -185,9 +199,17 @@ func (in PublishedServiceInput) Validate() error {
 	if len(in.Name) > 128 {
 		return errors.New("name is too long (max 128 characters)")
 	}
-	if in.Provider != PublishProviderCloudflare {
+	switch in.Provider {
+	case PublishProviderCloudflare:
+		return validateCloudflareInput(in)
+	case PublishProviderNgrok:
+		return validateNgrokInput(in)
+	default:
 		return fmt.Errorf("unknown publish provider %q", in.Provider)
 	}
+}
+
+func validateCloudflareInput(in PublishedServiceInput) error {
 	if in.TunnelID == "" {
 		return errors.New("tunnel id is required")
 	}
@@ -220,6 +242,19 @@ func (in PublishedServiceInput) Validate() error {
 		if err := ValidateTunnelConfigPath(in.TunnelConfigPath); err != nil {
 			return err
 		}
+	}
+	if len(in.Notes) > 2000 {
+		return errors.New("notes are too long (max 2000 characters)")
+	}
+	return nil
+}
+
+func commonPublicationFieldChecks(in PublishedServiceInput) error {
+	if in.Name == "" {
+		return errors.New("name is required")
+	}
+	if len(in.Name) > 128 {
+		return errors.New("name is too long (max 128 characters)")
 	}
 	if len(in.Notes) > 2000 {
 		return errors.New("notes are too long (max 2000 characters)")
@@ -407,6 +442,9 @@ type PublicationRuntime struct {
 	Error  string `json:"error,omitempty"`
 
 	StartedAt *time.Time `json:"startedAt,omitempty"`
+
+	// ConfirmedPublicURL is set at runtime when the connector reports the public HTTPS URL.
+	ConfirmedPublicURL string `json:"confirmedPublicUrl,omitempty"`
 }
 
 // PublicationStatusView is the frontend-facing snapshot (P2); used in tests now.

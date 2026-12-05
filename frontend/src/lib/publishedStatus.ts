@@ -1,5 +1,20 @@
 import type { main } from '@/lib/bindings'
 
+function isNgrokService(service: Pick<main.PublishedServiceView, 'provider'>) {
+  return service.provider === 'ngrok'
+}
+
+export function publishedLink(
+  service: Pick<main.PublishedServiceView, 'provider' | 'effectivePublicUrl' | 'publicUrl'>,
+  runtime: main.PublishedServiceRuntimeView | null | undefined,
+): string {
+  // The list snapshot can lag behind runtime when an assigned endpoint goes away.
+  if (isNgrokService(service) && runtime) {
+    return runtime.process === 'running' ? runtime.confirmedPublicUrl?.trim() || '' : ''
+  }
+  return runtime?.confirmedPublicUrl?.trim() || service.effectivePublicUrl?.trim() || service.publicUrl?.trim() || ''
+}
+
 /** User-facing presentation labels — not a backend state machine. */
 export type PublishedPresentation =
   | 'stopped'
@@ -9,6 +24,7 @@ export type PublishedPresentation =
   | 'waiting_for_local'
   | 'public_unverified'
   | 'reachable'
+  | 'no_route'
   | 'public_error'
   | 'reconnecting'
   | 'needs_attention'
@@ -56,7 +72,10 @@ function publicOf(rt: main.PublishedServiceRuntimeView | null | undefined) {
  * reachable.
  */
 export function publishedPresentation(
-  service: Pick<main.PublishedServiceView, 'hasTunnelToken' | 'consentCurrent'>,
+  service: Pick<
+    main.PublishedServiceView,
+    'hasTunnelToken' | 'hasNgrokAuthtoken' | 'consentCurrent' | 'provider'
+  >,
   runtime: main.PublishedServiceRuntimeView | null | undefined,
 ): PublishedStatusStyle {
   const process = processOf(runtime)
@@ -65,23 +84,34 @@ export function publishedPresentation(
   const pub = publicOf(runtime)
   const err = (runtime?.error ?? '').trim()
 
-  if (!service.hasTunnelToken) {
-    return style('needs_attention', 'Configure tunnel', 'warn', false, 'configure_tunnel', 'Add a connector token before starting.')
+  if (isNgrokService(service)) {
+    if (!service.hasNgrokAuthtoken) {
+      return style(
+        'needs_attention',
+        'ngrok token needed',
+        'warn',
+        false,
+        'configure_tunnel',
+        'Add your ngrok authtoken to start publishing.',
+      )
+    }
+  } else if (!service.hasTunnelToken) {
+    return style('needs_attention', 'Connector token needed', 'warn', false, 'configure_tunnel', 'Add a Cloudflare connector token to start publishing.')
   }
   if (!service.consentCurrent) {
-    return style('needs_attention', 'Needs attention', 'warn', false, 'consent', 'Acknowledge publication risks before starting.')
+    return style('needs_attention', 'Review required', 'warn', false, 'consent', 'Review what will be publicly accessible before starting.')
   }
 
   if (process === 'stopping') {
     return style('stopping', 'Stopping', 'warn', true, 'none', 'Waiting for the local connector to exit.')
   }
   if (process === 'starting') {
-    return style('starting', 'Starting', 'info', true, 'none', 'Starting the local connector.')
+    return style('starting', 'Starting', 'info', true, 'stop', 'Starting the tunnel.')
   }
   if (process === 'failed' || (process === 'stopped' && err)) {
     return style(
       'needs_attention',
-      'Needs attention',
+      'Could not stay online',
       'bad',
       false,
       'retry',
@@ -89,7 +119,7 @@ export function publishedPresentation(
     )
   }
   if (!process || process === 'stopped') {
-    return style('stopped', 'Stopped', 'muted', false, 'start', 'The connector is not running.')
+    return style('stopped', 'Stopped', 'muted', false, 'start', 'Not running.')
   }
 
   if (process === 'running') {
@@ -110,40 +140,49 @@ export function publishedPresentation(
           'warn',
           false,
           'check_local',
-          'Tunnel is up, but the local origin did not answer.',
+          'Start your local app or check its address.',
         )
       }
       if (pub === 'reachable') {
-        return style('reachable', 'Reachable', 'ok', false, 'stop', 'The public URL answered through the tunnel.')
+        // The ngrok probe keeps 404 responses from the app reachable at the transport level.
+        if (isNgrokService(service) && runtime?.detail?.startsWith('public HTTP 404 from the app')) {
+          return style('no_route', 'No route at this URL', 'warn', false, 'none',
+            'Tunnel works, but your app returns 404 here.')
+        }
+        return style('reachable', 'Reachable', 'ok', false, 'stop', 'The public link responded through the tunnel.')
       }
       if (pub === 'http_error') {
         return style(
           'public_error',
-          'Public URL returns an error',
+          'Public link returns an error',
           'warn',
           false,
           'verify_public',
-          'The tunnel works, but this URL returns 404/5xx. Check the public path against the ingress rules or the app routes.',
+          isNgrokService(service)
+            ? 'The link returned an HTTP error. Check the published path and your app.'
+            : 'The link returned an HTTP error. Check the published path and the Cloudflare route.',
         )
       }
       if (pub === 'unreachable') {
         return style(
           'needs_attention',
-          'Needs attention',
+          'Public link unavailable',
           'warn',
           false,
           'verify_public',
-          'Public probe failed. Confirm DNS and Cloudflare ingress routes.',
+          isNgrokService(service)
+            ? 'Check whether the endpoint is online in ngrok, then check the link again.'
+            : 'Check the public hostname and the Cloudflare route, then check the link again.',
         )
       }
       if (origin === 'available') {
         return style(
           'public_unverified',
-          'Public endpoint not verified',
+          'Link not checked',
           'info',
           false,
           'verify_public',
-          'Tunnel and local origin look fine. Verify the public URL when ready.',
+          'Tunnel connected.',
         )
       }
       return style(
@@ -152,7 +191,7 @@ export function publishedPresentation(
         'info',
         false,
         'stop',
-        'Tunnel is connected. Local origin has not been confirmed yet.',
+        'Local app not confirmed yet.',
       )
     }
   }
@@ -233,7 +272,7 @@ export function summarisePublished(
   for (const svc of services) {
     const status = publishedPresentation(svc, runtimes[svc.id])
     if (status.id === 'reachable') reachable += 1
-    else if (status.id === 'needs_attention' || status.id === 'public_error') needsAttention += 1
+    else if (['needs_attention', 'public_error', 'no_route', 'waiting_for_local'].includes(status.id)) needsAttention += 1
     else if (status.id === 'stopped') stopped += 1
   }
   return { total: services.length, reachable, needsAttention, stopped }
@@ -248,13 +287,13 @@ export function primaryActionLabel(action: PublishedPrimaryAction): string {
     case 'retry':
       return 'Retry'
     case 'configure_tunnel':
-      return 'Configure tunnel'
+      return 'Add token'
     case 'consent':
-      return 'Acknowledge risks'
+      return 'Review & start'
     case 'check_local':
       return 'Check local service'
     case 'verify_public':
-      return 'Verify again'
+      return 'Check link'
     default:
       return ''
   }

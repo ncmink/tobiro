@@ -32,13 +32,13 @@ func observeOrigin(ctx context.Context, profile domain.PublishedServiceProfile) 
 }
 
 // VerifyPublicEndpoint runs an explicit public HTTPS probe (no credentials).
-func VerifyPublicEndpoint(ctx context.Context, profile domain.PublishedServiceProfile) (domain.PublicVerification, string) {
-	return observePublic(ctx, profile)
+func VerifyPublicEndpoint(ctx context.Context, profile domain.PublishedServiceProfile, confirmed string) (domain.PublicVerification, string) {
+	return observePublic(ctx, profile, confirmed)
 }
 
 // observePublic optionally probes the public HTTPS endpoint.
-func observePublic(ctx context.Context, profile domain.PublishedServiceProfile) (domain.PublicVerification, string) {
-	raw := profile.PublicURL()
+func observePublic(ctx context.Context, profile domain.PublishedServiceProfile, confirmed string) (domain.PublicVerification, string) {
+	raw := domain.EffectivePublicURL(profile, confirmed)
 	if raw == "" {
 		return domain.PublicUnverified, "no public URL configured"
 	}
@@ -53,7 +53,33 @@ func observePublic(ctx context.Context, profile domain.PublishedServiceProfile) 
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, publicProbeLimit))
+	if profile.Provider == domain.PublishProviderNgrok {
+		return classifyNgrokPublicStatus(res.StatusCode, res.Header.Get("Ngrok-Error-Code"))
+	}
 	return classifyPublicStatus(res.StatusCode)
+}
+
+// classifyNgrokPublicStatus separates ngrok edge errors (which carry an
+// Ngrok-Error-Code header) from responses produced by the local app. Any app
+// response — including 404 for a path it does not serve — proves the tunnel works.
+func classifyNgrokPublicStatus(code int, edgeErr string) (domain.PublicVerification, string) {
+	detail := fmt.Sprintf("public HTTP %d", code)
+	if edgeErr != "" {
+		return domain.PublicUnreachable, fmt.Sprintf("%s — ngrok edge error %s (endpoint offline or not reachable)", detail, edgeErr)
+	}
+	switch {
+	case code == http.StatusNotFound:
+		return domain.PublicReachable, detail + " from the app — tunnel works; this path has no route in the app"
+	case code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout:
+		return domain.PublicUnreachable, detail + " — ngrok could not reach the local service"
+	case code >= 500:
+		return domain.PublicHTTPError, detail + " — the local service returned a server error"
+	case code == http.StatusUnauthorized:
+		return domain.PublicReachable, detail + " (authorization not verified)"
+	case code > 0:
+		return domain.PublicReachable, detail
+	}
+	return domain.PublicUnreachable, detail
 }
 
 // classifyPublicStatus maps an HTTP status from the public URL to a verdict.

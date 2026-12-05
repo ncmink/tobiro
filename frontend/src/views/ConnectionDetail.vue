@@ -2,8 +2,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { GetChangedHostKey } from '@/api'
+import { GetChangedHostKey, ListTailscaleDevices } from '@/api'
 import type { domain, main } from '@/lib/bindings'
+import BackButton from '@/components/BackButton.vue'
 import ConnectDialog from '@/components/ConnectDialog.vue'
 import ConnectionForm from '@/components/ConnectionForm.vue'
 import ConnectionStatus from '@/components/ConnectionStatus.vue'
@@ -15,6 +16,7 @@ import HostKeyChangedDialog from '@/components/HostKeyChangedDialog.vue'
 import ProviderIcon from '@/components/ProviderIcon.vue'
 import SshConnectionSecurity from '@/components/SshConnectionSecurity.vue'
 import SshTerminal from '@/components/SshTerminal.vue'
+import TailscaleMachines from '@/components/TailscaleMachines.vue'
 import TunnelSettings from '@/components/TunnelSettings.vue'
 import { isSSHFamily, isSSHSession, isSSHTunnel } from '@/lib/sshKind'
 import { connectionId, connectionTreeParentId, descendants, findNode, forest } from '@/lib/chain'
@@ -45,6 +47,7 @@ const credentials = computed(() =>
 )
 
 const section = ref<'overview' | 'terminal' | 'accounts' | 'settings'>('overview')
+const isTailscale = computed(() => connection.value?.profile.provider === 'tailscale')
 const isSSH = computed(() => isSSHFamily(connection.value?.profile.kind))
 const isSession = computed(() => isSSHSession(connection.value?.profile.kind))
 const isTunnel = computed(() => isSSHTunnel(connection.value?.profile.kind))
@@ -78,6 +81,9 @@ const pageError = ref('')
 const startup = ref<domain.StartupState | null>(null)
 const startupBusy = ref(false)
 const diagnosis = ref<domain.NetworkDiagnosis | null>(null)
+const tailscaleDevices = ref<domain.TailscaleDevice[]>([])
+const tailscaleDetail = ref('')
+const tailscaleLoaded = ref(false)
 const copiedSecretRef = ref('')
 let copiedSecretTimer: number | undefined
 let diagnosisPoll: number | undefined
@@ -400,14 +406,39 @@ watch(() => props.id, () => {
   showCredentialForm.value = false
   showDeleteDialog.value = false
   pageError.value = ''
+  tailscaleDevices.value = []
+  tailscaleDetail.value = ''
+  tailscaleLoaded.value = false
   void sessions.rememberNativeFillProfile(props.id)
   void loadStartup()
   void loadDiagnosis()
+  void loadTailscaleDevices()
 })
 
 watch(state, () => {
   void loadDiagnosis()
+  void loadTailscaleDevices()
 })
+
+async function loadTailscaleDevices() {
+  if (!isTailscale.value || state.value !== 'connected') {
+    tailscaleDevices.value = []
+    tailscaleDetail.value = ''
+    tailscaleLoaded.value = false
+    return
+  }
+  try {
+    const result = await ListTailscaleDevices(props.id)
+    if (!isTailscale.value || state.value !== 'connected') return
+    tailscaleDevices.value = result.devices ?? []
+    tailscaleDetail.value = result.devices?.length ? '' : result.detail
+    tailscaleLoaded.value = true
+  } catch (err) {
+    tailscaleDevices.value = []
+    tailscaleDetail.value = errorMessage(err)
+    tailscaleLoaded.value = true
+  }
+}
 
 async function loadDiagnosis() {
   if (state.value !== 'connected') {
@@ -425,8 +456,12 @@ async function loadDiagnosis() {
 onMounted(() => {
   void loadStartup()
   void loadDiagnosis()
+  void loadTailscaleDevices()
   diagnosisPoll = window.setInterval(() => {
-    if (state.value === 'connected') void loadDiagnosis()
+    if (state.value === 'connected') {
+      void loadDiagnosis()
+      void loadTailscaleDevices()
+    }
   }, 8_000)
 })
 
@@ -446,9 +481,6 @@ onUnmounted(() => {
   </div>
 
   <div v-else class="mx-auto w-full max-w-5xl space-y-5">
-    <RouterLink :to="{ name: 'dashboard' }" class="back-link">
-      &larr; Connections
-    </RouterLink>
 
     <!--
       Says why the window came forward on its own. It stays until the connection
@@ -460,16 +492,14 @@ onUnmounted(() => {
       class="flex items-start gap-2 rounded-xl border border-brand/30 bg-brand/10 px-4 py-3 text-sm text-ink"
     >
       <span aria-hidden="true">&rarr;</span>
-      <span>
-        Another Biebie application asked to bring this connection up. Choose an
-        account and connect when you are ready.
-      </span>
+      <span>Another Biebie app asked to connect this.</span>
     </p>
 
     <!-- Overview -->
     <section class="rounded-2xl border border-line bg-surface-1 p-6">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="flex min-w-0 items-start gap-4">
+          <BackButton :to="{ name: 'dashboard' }" />
           <ProviderIcon
             v-if="!isSSH"
             :provider="connection.profile.provider"
@@ -526,7 +556,7 @@ onUnmounted(() => {
             v-if="capabilities?.canFillNativeLogin"
             class="w-full text-xs text-ink-muted"
           >
-            Open the vendor login window, then press {{ fillShortcut.display }} — Tobiro fills username and password.
+            Press {{ fillShortcut.display }} in the login window to fill it.
           </p>
           <button
             type="button"
@@ -564,17 +594,14 @@ onUnmounted(() => {
         v-if="needsSSHServerConfig"
         class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm text-ink"
       >
-        <span>Add the SSH server, port and username under Settings before connecting.</span>
+        <span>Set the SSH server and username first.</span>
         <button type="button" class="no-drag rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-surface-1" @click="openSettingsTab">
           Open Settings
         </button>
       </p>
       <h2 class="text-base font-semibold text-ink">Current session</h2>
-      <p v-if="!active && !isSSH" class="mt-2 text-sm text-ink-muted">
-        Connect to see your assigned address, account and network status.
-      </p>
+      <p v-if="!active && !isSSH" class="mt-2 text-sm text-ink-muted">Not connected.</p>
       <p v-else-if="session?.detail" class="mt-2 text-sm text-ink-muted">{{ session.detail }}</p>
-      <p v-else-if="active && state !== 'connected' && !isSSH" class="mt-2 text-sm text-ink-muted">The connection is updating. Its status is shown above.</p>
       <div
         v-if="showTunnelRecovery"
         class="mt-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-ink"
@@ -644,10 +671,6 @@ onUnmounted(() => {
           >
             {{ requires.name }}
           </RouterLink>
-          <p class="mt-1 text-xs leading-relaxed text-ink-muted">
-            Connecting here brings {{ requires.name }} up first if it is down, and disconnecting it
-            closes this one too.
-          </p>
         </div>
         <ConnectionStatus :state="requiresState" />
       </div>
@@ -664,9 +687,6 @@ onUnmounted(() => {
           >
             {{ jumpHost.name }}
           </RouterLink>
-          <p class="mt-1 text-xs leading-relaxed text-ink-muted">
-            SSH traffic to this server is opened through {{ jumpHost.name }}&apos;s live session.
-          </p>
         </div>
         <ConnectionStatus :state="jumpHostState" />
       </div>
@@ -719,8 +739,7 @@ onUnmounted(() => {
           v-if="forwardsPending"
           class="mt-2 rounded-xl border border-brand/30 bg-brand/10 px-3 py-2 text-xs leading-relaxed text-ink"
         >
-          The ports above are the ones this tunnel opened when it connected. The connection has
-          been edited since — reconnect to apply the change.
+          Edited since connecting — reconnect to apply.
         </p>
       </div>
 
@@ -774,14 +793,21 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <TailscaleMachines
+      v-if="isTailscale"
+      v-show="section === 'overview'"
+      :devices="tailscaleDevices"
+      :connected="state === 'connected'"
+      :loaded="tailscaleLoaded"
+      :detail="tailscaleDetail"
+    />
+
     <!-- Accounts -->
     <section v-if="!connection.managesOwnAccount" v-show="section === 'accounts'" aria-label="Saved accounts" class="rounded-2xl border border-line bg-surface-1">
       <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
         <div>
           <h2 class="text-base font-semibold text-ink">Accounts</h2>
-          <p class="mt-0.5 text-xs text-ink-muted">
-            {{ isSSH ? 'Manage passwords and keys for this tunnel. The SSH username is set in Settings.' : 'Manage login identities and passwords. Choose a default account for this connection.' }}
-          </p>
+          <p v-if="isSSH" class="mt-0.5 text-xs text-ink-muted">The SSH username is set in Settings.</p>
         </div>
         <button
           type="button"
@@ -857,7 +883,7 @@ onUnmounted(() => {
       <p v-else class="px-6 py-10 text-center text-sm text-ink-muted">
         {{
           isSSH
-            ? 'No saved accounts. SSH can use your agent. Add an account to use a password or a specific key.'
+            ? 'No saved accounts — your SSH agent is used.'
             : 'No accounts yet. Add one to connect.'
         }}
       </p>
@@ -876,7 +902,6 @@ onUnmounted(() => {
       <section class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-surface-1 p-6">
         <div>
           <h2 class="text-base font-semibold text-ink">Connection details</h2>
-          <p class="mt-1 text-sm text-ink-muted">{{ isSSH ? 'Name, group, notes and the connection required first.' : 'Name, group, VPN gateway and client preferences.' }}</p>
         </div>
         <button type="button" class="no-drag rounded-lg border border-line-strong px-4 py-2 text-sm font-medium text-ink hover:border-brand" @click="showEditForm = true">Edit details</button>
       </section>
@@ -943,9 +968,7 @@ onUnmounted(() => {
     <section class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-1 px-6 py-4">
       <div>
         <h2 class="text-sm font-semibold text-ink">Delete connection</h2>
-        <p class="mt-0.5 text-xs text-ink-muted">
-          Deleting removes every account and its stored password.
-        </p>
+        <p class="mt-0.5 text-xs text-ink-muted">Also removes its accounts and passwords.</p>
       </div>
       <button
         type="button"
@@ -966,7 +989,7 @@ onUnmounted(() => {
       class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bad/40 bg-bad/10 px-4 py-3"
     >
       <p class="min-w-0 flex-1 text-sm text-ink">
-        {{ hostKeyChange.host }} presented a different host key than the one recorded. Review it before trusting it.
+        The host key for {{ hostKeyChange.host }} changed.
       </p>
       <button
         type="button"

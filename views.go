@@ -219,8 +219,11 @@ type PublishedServiceView struct {
 	domain.PublishedServiceProfile
 
 	HasTunnelToken bool   `json:"hasTunnelToken"`
+	HasNgrokAuthtoken bool `json:"hasNgrokAuthtoken"`
 	OriginURL      string `json:"originUrl"`
 	PublicURL      string `json:"publicUrl"`
+	// EffectivePublicURL prefers runtime-confirmed ngrok URL when available.
+	EffectivePublicURL string `json:"effectivePublicUrl"`
 	ConsentCurrent bool   `json:"consentCurrent"`
 	// EffectiveConfigPath is the --config file cloudflared will use on start
 	// (explicit or auto-detected); empty means --url mode without a config.
@@ -273,6 +276,7 @@ type PublicationConsentInput struct {
 	ServiceID               string `json:"serviceId"`
 	AcknowledgePublication  bool   `json:"acknowledgePublication"`
 	AcknowledgeTunnelRoutes bool   `json:"acknowledgeTunnelRoutes"`
+	AcknowledgeExposureScope bool  `json:"acknowledgeExposureScope"`
 }
 
 // CloudflaredDetectView reports connector binary detection.

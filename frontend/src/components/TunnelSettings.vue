@@ -310,9 +310,7 @@ defineExpose({
       <h2 class="text-base font-semibold text-ink">{{ isSession ? 'SSH server' : 'Server & ports' }}</h2>
       <p class="mt-0.5 text-xs leading-relaxed text-ink-muted">
         {{
-          isSession
-            ? 'Configure the SSH destination and security options. Changes apply on the next connection.'
-            : 'Changes to the SSH server and saved port mappings apply the next time you connect.'
+          'Changes apply on the next connect.'
         }}
       </p>
     </header>
@@ -380,9 +378,7 @@ defineExpose({
           spellcheck="false"
           class="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 font-mono text-sm text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
         />
-        <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          All accounts for this tunnel use this SSH username. Manage passwords and keys in Accounts.
-        </p>
+        <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">Shared by all accounts.</p>
       </div>
 
       <div v-if="!isSession">
@@ -469,21 +465,17 @@ defineExpose({
         </div>
 
         <p v-else class="rounded-xl border border-dashed border-line px-3 py-4 text-center text-xs text-ink-muted">
-          No local ports are configured. Add a port mapping if you need to reach a service through this tunnel.
+          No port mappings.
         </p>
 
         <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          In the destination field, <span class="font-mono">localhost</span> means the SSH server itself.
+<span class="font-mono">localhost</span> = the SSH server.
         </p>
       </div>
 
       <div id="ssh-security-settings" class="space-y-3 rounded-xl border border-line bg-surface-2 p-4">
         <div>
           <h3 class="text-sm font-semibold text-ink">SSH security</h3>
-          <p class="mt-1 text-xs leading-relaxed text-ink-muted">
-            Choose whether to allow standard SSH when the server does not support Post-Quantum key exchange.
-            Changes take effect the next time you connect.
-          </p>
         </div>
         <label class="block text-sm font-medium text-ink" for="ssh-policy">Key exchange policy</label>
         <AppSelect id="ssh-policy" v-model="form.securityPolicy" aria-describedby="ssh-policy-help">
@@ -534,8 +526,8 @@ defineExpose({
             <h3 id="recovery-label" class="text-sm font-semibold text-ink">Reconnect automatically if disconnected</h3>
             <p aria-live="polite" class="mt-1 text-xs leading-relaxed text-ink-muted">
               {{ switching ? 'Saving…' : recoveryEnabled
-                ? 'On. If this tunnel drops, Tobiro will try to reconnect. No restart needed.'
-                : 'Off. If this tunnel drops, reconnect manually.' }}
+                ? 'Reconnects automatically if it drops.'
+                : 'Reconnect manually if it drops.' }}
             </p>
           </div>
           <button type="button" role="switch" aria-labelledby="recovery-label" :aria-checked="recoveryEnabled"

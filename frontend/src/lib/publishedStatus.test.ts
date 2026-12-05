@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { main } from '@/lib/bindings'
 
-import { publishedPresentation, summarisePublished } from './publishedStatus.ts'
+import { publishedLink, publishedPresentation, summarisePublished } from './publishedStatus.ts'
 
 function service(partial: Partial<main.PublishedServiceView> = {}): main.PublishedServiceView {
   return {
@@ -21,8 +21,10 @@ function service(partial: Partial<main.PublishedServiceView> = {}): main.Publish
     createdAt: '',
     updatedAt: '',
     hasTunnelToken: true,
+    hasNgrokAuthtoken: false,
     originUrl: 'http://127.0.0.1:8788',
     publicUrl: 'https://travosis-mcp.biebie.net',
+    effectivePublicUrl: 'https://travosis-mcp.biebie.net',
     consentCurrent: true,
     ...partial,
   }
@@ -46,13 +48,27 @@ describe('publishedPresentation', () => {
     assert.equal(status.primary, 'configure_tunnel')
   })
 
-  it('treats a public HTTP 404 as an error, not reachable', () => {
+  it('treats a Cloudflare public HTTP 404 as an error, not reachable', () => {
     const status = publishedPresentation(
       service(),
       runtime({ process: 'running', tunnel: 'connected', origin: 'available', public: 'http_error' }),
     )
     assert.equal(status.id, 'public_error')
     assert.equal(status.tone, 'warn')
+  })
+
+  it('distinguishes an ngrok app 404 from an offline link and a reachable route', () => {
+    const svc = service({ provider: 'ngrok' as main.PublishedServiceView['provider'], hasNgrokAuthtoken: true })
+    const online = runtime({ process: 'running', tunnel: 'connected', origin: 'available', public: 'reachable' })
+    const noRoute = { ...online, detail: 'public HTTP 404 from the app — tunnel works; this path has no route in the app' }
+    assert.equal(publishedPresentation(svc, noRoute).id, 'no_route')
+    assert.equal(publishedPresentation(svc, online).id, 'reachable')
+    const offline = publishedPresentation(svc, { ...online, public: 'unreachable', detail: 'public HTTP 404 — ngrok edge error ERR_NGROK_3200' })
+    assert.equal(offline.label, 'Public link unavailable')
+    assert.doesNotMatch(offline.hint, /Cloudflare/)
+    assert.deepEqual(summarisePublished([svc], { [svc.id]: noRoute }), {
+      total: 1, reachable: 0, needsAttention: 1, stopped: 0,
+    })
   })
 
   it('does not treat a connected tunnel as publicly reachable', () => {
@@ -101,6 +117,26 @@ describe('publishedPresentation', () => {
   it('preserves an arbitrary public hostname in presentation inputs', () => {
     const svc = service({ publicHostname: 'travosis-mcp.biebie.net' })
     assert.equal(svc.publicHostname, 'travosis-mcp.biebie.net')
+  })
+})
+
+describe('publishedLink', () => {
+  it('uses the confirmed ngrok link and discards an old link when the endpoint stops', () => {
+    const svc = service({
+      provider: 'ngrok' as main.PublishedServiceView['provider'],
+      publicUrl: '',
+      effectivePublicUrl: 'https://old.ngrok-free.app/',
+    })
+    const current = 'https://current.ngrok-free.app/health'
+    assert.equal(publishedLink(svc, runtime({ process: 'running', confirmedPublicUrl: current })), current)
+    assert.equal(publishedLink(svc, runtime({ process: 'starting' })), '')
+    assert.equal(publishedLink(svc, runtime({ process: 'running' })), '')
+    assert.equal(publishedLink(svc, runtime({ process: 'stopped' })), '')
+  })
+
+  it('keeps the configured Cloudflare link when the connector is stopped', () => {
+    const svc = service()
+    assert.equal(publishedLink(svc, runtime({ process: 'stopped' })), svc.publicUrl)
   })
 })
 

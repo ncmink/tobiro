@@ -106,6 +106,13 @@ export function DeleteCredential(credentialID: string): $CancellablePromise<void
 }
 
 /**
+ * DeleteNgrokAuthtoken removes the stored ngrok authtoken.
+ */
+export function DeleteNgrokAuthtoken(): $CancellablePromise<void> {
+    return $Call.ByID(3965623626);
+}
+
+/**
  * DeletePublishedService removes a profile after stopping a running connector.
  */
 export function DeletePublishedService(serviceID: string): $CancellablePromise<void> {
@@ -263,6 +270,13 @@ export function GetUpdateSettings(): $CancellablePromise<$models.UpdateSettingsV
     return $Call.ByID(2657667211);
 }
 
+/**
+ * HasNgrokAuthtoken reports whether an ngrok authtoken is saved.
+ */
+export function HasNgrokAuthtoken(): $CancellablePromise<boolean> {
+    return $Call.ByID(93868211);
+}
+
 export function ImportConnections(): $CancellablePromise<$models.ImportResultView> {
     return $Call.ByID(1802682781);
 }
@@ -325,6 +339,15 @@ export function ListSSHConfigHosts(): $CancellablePromise<$models.SSHConfigHostV
 }
 
 /**
+ * ListTailscaleDevices returns machines on the tailnet for a Tailscale
+ * connection, in the same order as `tailscale status`. The list is empty
+ * unless that connection's profile is the one currently up.
+ */
+export function ListTailscaleDevices(profileID: string): $CancellablePromise<domain$0.TailscaleDevices> {
+    return $Call.ByID(516977546, profileID);
+}
+
+/**
  * ListVendorProfiles reports what the given provider already has configured on
  * this machine, so the connection form can offer those instead of asking the
  * user to type a name.
@@ -363,6 +386,13 @@ export function OpenInKube(input: $models.OpenKubeInput): $CancellablePromise<$m
  */
 export function OpenNativeClient(profileID: string, credentialID: string): $CancellablePromise<void> {
     return $Call.ByID(3019350533, profileID, credentialID);
+}
+
+/**
+ * OpenNgrokAuthtokenDashboard opens the ngrok page where users copy their account authtoken.
+ */
+export function OpenNgrokAuthtokenDashboard(): $CancellablePromise<void> {
+    return $Call.ByID(1843325511);
 }
 
 /**
@@ -523,6 +553,13 @@ export function SetGroupHidden(group: string, hidden: boolean): $CancellableProm
  */
 export function SetNativeFillProfile(profileID: string): $CancellablePromise<void> {
     return $Call.ByID(108337498, profileID);
+}
+
+/**
+ * SetNgrokAuthtoken stores the ngrok account token in the OS credential store.
+ */
+export function SetNgrokAuthtoken(token: string): $CancellablePromise<void> {
+    return $Call.ByID(2356430179, token);
 }
 
 /**

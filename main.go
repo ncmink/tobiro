@@ -194,7 +194,7 @@ func buildApp() (*App, error) {
 	router := access.NewRouter(profiles, sessions, credentials, vpnManager, sshConnector)
 
 	publishedProfiles := publish.NewProfileService(dataStore)
-	publisher := publish.NewManager(publishedProfiles, secrets, logger)
+	publisher := publish.NewManager(publishedProfiles, secrets, appVersion, logger)
 	if err := publisher.Recover(); err != nil {
 		return nil, fmt.Errorf("recover publication state: %w", err)
 	}

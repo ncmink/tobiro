@@ -310,9 +310,6 @@ defineExpose({
         <datalist id="conn-group-options">
           <option v-for="group in groups ?? []" :key="group" :value="group" />
         </datalist>
-        <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          Use a customer or team name to keep related connections together.
-        </p>
       </div>
 
       <!-- A bastion inside the customer's network cannot be dialled until the
@@ -329,7 +326,7 @@ defineExpose({
           </option>
         </AppSelect>
         <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          Choose a connection that must be available first. Disconnecting it also closes dependent connections.
+          Connected first; disconnecting it closes this one too.
         </p>
       </div>
 
@@ -343,10 +340,6 @@ defineExpose({
             {{ option.profile.name }}
           </option>
         </AppSelect>
-        <p class="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          SSH traffic is carried through the jump host&apos;s live session. You can still name a VPN or other
-          prerequisite above when the route must be up first.
-        </p>
       </div>
 
       <div v-if="!isSSH">
@@ -394,8 +387,8 @@ defineExpose({
 
       <p v-if="!isSSH && needsEndpoint" class="text-xs leading-relaxed text-ink-muted">
         {{ checksForcepointStatus
-          ? 'An address and port reachable through this VPN, used to help check its status. The VPN gateway and connection are configured in Forcepoint.'
-          : 'Use the gateway and port provided by your VPN administrator. SSH destinations are configured on their own tunnel.' }}
+          ? 'An address reachable through this VPN, used to check its status.'
+          : 'The gateway and port from your VPN admin.' }}
       </p>
 
       <div v-if="!isSSH && vendorProfileField?.label">
@@ -459,19 +452,19 @@ defineExpose({
           v-else-if="form.provider === 'macosvpn' && !discovering && !discovered.length"
           class="mt-1.5 text-xs leading-relaxed text-ink-muted"
         >
-          No saved VPN connections were found. Enter an existing name, or create the VPN in System Settings first.
+          No saved VPNs found — create one in System Settings.
         </p>
         <p
           v-else-if="form.provider === 'tailscale' && !discovering && !discovered.length"
           class="mt-1.5 text-xs leading-relaxed text-ink-muted"
         >
-          No Tailscale accounts were found. Open Tailscale, sign in or join the tailnet, then try again.
+          No Tailscale accounts found — sign in to Tailscale first.
         </p>
         <p
           v-else-if="form.provider === 'wireguard' && !discovering && !discovered.length"
           class="mt-1.5 text-xs leading-relaxed text-ink-muted"
         >
-          No WireGuard tunnels were found. Import a tunnel in the WireGuard app first, then try again.
+          No WireGuard tunnels found — import one in WireGuard first.
         </p>
       </div>
 

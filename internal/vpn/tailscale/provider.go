@@ -304,6 +304,32 @@ func (p *Provider) Status(ctx context.Context, profile domain.VPNProfile) (*doma
 	return reading.vpnStatusForProfile(profile.VendorProfile, sw), nil
 }
 
+// Devices lists machines on the tailnet when this connection's profile is the one that is up.
+func (p *Provider) Devices(ctx context.Context, profile domain.VPNProfile) (domain.TailscaleDevices, error) {
+	cli, _, err := p.requireCLI(ctx)
+	if err != nil {
+		return domain.TailscaleDevices{Detail: err.Error()}, nil
+	}
+	raw, reading := p.readStatusRaw(ctx, cli)
+	sw, err := p.readSwitchList(ctx, cli)
+	if err != nil {
+		return domain.TailscaleDevices{Detail: err.Error()}, nil
+	}
+	status := reading.vpnStatusForProfile(profile.VendorProfile, sw)
+	if status == nil || !status.Known || status.State != domain.StateConnected {
+		detail := ""
+		if status != nil {
+			detail = status.Detail
+		}
+		return domain.TailscaleDevices{Known: status != nil && status.Known, Detail: detail}, nil
+	}
+	devices := devicesFromStatus(raw)
+	if devices == nil {
+		devices = []domain.TailscaleDevice{}
+	}
+	return domain.TailscaleDevices{Known: true, Devices: devices}, nil
+}
+
 // ReadMachineStatus reads Tailscale once for reconciling several connection cards.
 func (p *Provider) ReadMachineStatus(ctx context.Context) (MachineReading, ActiveSwitch, error) {
 	cli, _, err := p.requireCLI(ctx)
@@ -324,15 +350,20 @@ func StatusFromReading(machine MachineReading, vendorProfile string, sw ActiveSw
 }
 
 func (p *Provider) readStatus(ctx context.Context, cli string) statusReading {
+	_, reading := p.readStatusRaw(ctx, cli)
+	return reading
+}
+
+func (p *Provider) readStatusRaw(ctx context.Context, cli string) (string, statusReading) {
 	res, err := runCLI(ctx, cli, "status", "--json")
 	if err != nil {
 		combined := res.Combined()
 		if looksLikeDaemonDown(combined) {
-			return statusReading{BackendState: "Stopped", Detail: "Tailscale is not running."}
+			return "", statusReading{BackendState: "Stopped", Detail: "Tailscale is not running."}
 		}
-		return statusReading{Detail: strings.TrimSpace(combined)}
+		return "", statusReading{Detail: strings.TrimSpace(combined)}
 	}
-	return parseStatusJSON(res.Stdout)
+	return res.Stdout, parseStatusJSON(res.Stdout)
 }
 
 func (p *Provider) listSwitchAccounts(ctx context.Context, cli string) ([]switchAccount, error) {

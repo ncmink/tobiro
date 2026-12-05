@@ -103,6 +103,9 @@ func (s *ProfileService) Create(in domain.PublishedServiceInput) (domain.Publish
 		CloudflaredPath:  in.CloudflaredPath,
 		TunnelConfigPath: in.TunnelConfigPath,
 		MetricsListen:    pickMetricsListen(in.MetricsListen, id),
+		NgrokDomainMode:  in.NgrokDomainMode,
+		NgrokEndpointURL: in.NgrokEndpointURL,
+		ExposureScope:    in.ExposureScope,
 		AutoReconnect:    in.AutoReconnect,
 		StartAtLaunch:    in.StartAtLaunch,
 		Notes:            in.Notes,
@@ -110,12 +113,19 @@ func (s *ProfileService) Create(in domain.PublishedServiceInput) (domain.Publish
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
+	if profile.Provider == domain.PublishProviderNgrok {
+		profile.SecretRef = ""
+		profile.TunnelID = ""
+		profile.MetricsListen = ""
+	}
 	err := s.store.Update(func(d *store.Data) error {
 		if err := ensureUniqueName(d, profile.Name, ""); err != nil {
 			return err
 		}
-		if err := ensureUniqueTunnel(d, profile.TunnelID, ""); err != nil {
-			return err
+		if profile.Provider != domain.PublishProviderNgrok {
+			if err := ensureUniqueTunnel(d, profile.TunnelID, ""); err != nil {
+				return err
+			}
 		}
 		d.PublishedServices = append(d.PublishedServices, profile)
 		return nil
@@ -148,15 +158,19 @@ func (s *ProfileService) Update(id string, in domain.PublishedServiceInput) (dom
 		if err := ensureUniqueName(d, in.Name, id); err != nil {
 			return err
 		}
-		if err := ensureUniqueTunnel(d, in.TunnelID, id); err != nil {
-			return err
+		if in.Provider != domain.PublishProviderNgrok {
+			if err := ensureUniqueTunnel(d, in.TunnelID, id); err != nil {
+				return err
+			}
 		}
 		if sensitivePublicationChange(updated, in) {
 			updated.ConfigRevision++
 			updated.PublicationAcknowledgedAt = nil
 			updated.TunnelRoutesAcknowledgedAt = nil
+			updated.ExposureScopeAcknowledgedAt = nil
 			updated.ConsentConfigRevision = 0
 		}
+		updated.Provider = in.Provider
 		updated.Name = in.Name
 		updated.TunnelID = in.TunnelID
 		updated.TunnelName = in.TunnelName
@@ -166,6 +180,9 @@ func (s *ProfileService) Update(id string, in domain.PublishedServiceInput) (dom
 		updated.OriginPath = in.OriginPath
 		updated.PublicHostname = in.PublicHostname
 		updated.PublicPath = in.PublicPath
+		updated.NgrokDomainMode = in.NgrokDomainMode
+		updated.NgrokEndpointURL = in.NgrokEndpointURL
+		updated.ExposureScope = in.ExposureScope
 		updated.CloudflaredPath = in.CloudflaredPath
 		updated.TunnelConfigPath = in.TunnelConfigPath
 		if in.MetricsListen != "" {
@@ -199,7 +216,7 @@ func (s *ProfileService) Delete(id string) error {
 }
 
 // RecordPublicationConsent stamps acknowledgement on a profile.
-func (s *ProfileService) RecordPublicationConsent(id string, tunnelRoutesAck bool) error {
+func (s *ProfileService) RecordPublicationConsent(id string, tunnelRoutesAck, exposureScopeAck bool) error {
 	now := time.Now().UTC()
 	return s.store.Update(func(d *store.Data) error {
 		for i, p := range d.PublishedServices {
@@ -209,6 +226,9 @@ func (s *ProfileService) RecordPublicationConsent(id string, tunnelRoutesAck boo
 			d.PublishedServices[i].PublicationAcknowledgedAt = &now
 			if tunnelRoutesAck {
 				d.PublishedServices[i].TunnelRoutesAcknowledgedAt = &now
+			}
+			if exposureScopeAck {
+				d.PublishedServices[i].ExposureScopeAcknowledgedAt = &now
 			}
 			d.PublishedServices[i].ConsentConfigRevision = d.PublishedServices[i].ConfigRevision
 			d.PublishedServices[i].UpdatedAt = now
@@ -251,11 +271,15 @@ func foldName(s string) string {
 }
 
 func sensitivePublicationChange(p domain.PublishedServiceProfile, in domain.PublishedServiceInput) bool {
-	return p.TunnelID != in.TunnelID ||
+	return p.Provider != in.Provider ||
+		p.TunnelID != in.TunnelID ||
 		p.OriginHost != in.OriginHost ||
 		p.OriginPort != in.OriginPort ||
 		p.OriginPath != in.OriginPath ||
 		p.PublicHostname != in.PublicHostname ||
 		p.PublicPath != in.PublicPath ||
-		p.TunnelConfigPath != in.TunnelConfigPath
+		p.TunnelConfigPath != in.TunnelConfigPath ||
+		p.NgrokDomainMode != in.NgrokDomainMode ||
+		p.NgrokEndpointURL != in.NgrokEndpointURL ||
+		p.ExposureScope != in.ExposureScope
 }

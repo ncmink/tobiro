@@ -13,21 +13,40 @@ import (
 
 	"tobiro/internal/domain"
 	"tobiro/internal/publish/cloudflare"
+	"tobiro/internal/security"
 )
 
 func (a *App) buildPublishedView(p domain.PublishedServiceProfile) PublishedServiceView {
 	hasToken := false
+	hasNgrok := false
+	confirmed := ""
 	if a.publisher != nil {
 		hasToken = a.publisher.HasTunnelToken(p.ID)
+		hasNgrok = a.publisher.HasNgrokAuthtoken()
+		if st, err := a.publisher.Status(p.ID); err == nil {
+			confirmed = st.Runtime.ConfirmedPublicURL
+		}
 	}
 	return PublishedServiceView{
 		PublishedServiceProfile: p,
 		HasTunnelToken:          hasToken,
+		HasNgrokAuthtoken:       hasNgrok,
 		OriginURL:               p.OriginURL(),
 		PublicURL:               p.PublicURL(),
-		ConsentCurrent:          p.ConsentConfigRevision == p.ConfigRevision && p.PublicationAcknowledgedAt != nil,
+		EffectivePublicURL:      domain.EffectivePublicURL(p, confirmed),
+		ConsentCurrent:          publicationConsentCurrent(p),
 		EffectiveConfigPath:     cloudflare.TunnelConfigPath(p),
 	}
+}
+
+func publicationConsentCurrent(p domain.PublishedServiceProfile) bool {
+	if p.ConsentConfigRevision != p.ConfigRevision || p.PublicationAcknowledgedAt == nil {
+		return false
+	}
+	if p.Provider == domain.PublishProviderNgrok {
+		return p.ExposureScopeAcknowledgedAt != nil
+	}
+	return p.TunnelRoutesAcknowledgedAt != nil
 }
 
 // ValidatePublishedIngress runs `cloudflared tunnel --config <file> ingress validate`
@@ -146,19 +165,24 @@ func (a *App) CreatePublishedService(input PublishedServiceInputView) (Published
 	if err := in.Validate(); err != nil {
 		return PublishedServiceView{}, err
 	}
-	token, err := a.fetchTunnelTokenIfNeeded(in, input.TunnelToken)
-	if err != nil {
-		return PublishedServiceView{}, a.describe(err)
-	}
 	p, err := a.publisher.CreateProfile(in)
 	if err != nil {
 		return PublishedServiceView{}, a.describe(err)
 	}
-	if err := a.publisher.SetTunnelToken(p.ID, token); err != nil {
-		_ = a.publisher.DeleteProfile(p.ID)
-		return PublishedServiceView{}, a.describe(err)
+	if in.Provider == domain.PublishProviderNgrok {
+		a.log.Info("Added ngrok published service %q", p.Name)
+	} else {
+		token, err := a.fetchTunnelTokenIfNeeded(in, input.TunnelToken)
+		if err != nil {
+			_ = a.publisher.DeleteProfile(p.ID)
+			return PublishedServiceView{}, a.describe(err)
+		}
+		if err := a.publisher.SetTunnelToken(p.ID, token); err != nil {
+			_ = a.publisher.DeleteProfile(p.ID)
+			return PublishedServiceView{}, a.describe(err)
+		}
+		a.log.Info("Added published service %q tunnel=%s", p.Name, p.TunnelID)
 	}
-	a.log.Info("Added published service %q tunnel=%s", p.Name, p.TunnelID)
 	view := a.buildPublishedView(p)
 	a.notifyPublicationChanged(p.ID)
 	return view, nil
@@ -182,18 +206,20 @@ func (a *App) UpdatePublishedService(serviceID string, input PublishedServiceInp
 	if err != nil {
 		return PublishedServiceView{}, a.describe(err)
 	}
-	switch {
-	case strings.TrimSpace(input.TunnelToken) != "":
-		if err := a.publisher.SetTunnelToken(p.ID, strings.TrimSpace(input.TunnelToken)); err != nil {
-			return PublishedServiceView{}, a.describe(err)
-		}
-	case input.FetchTunnelToken || !a.publisher.HasTunnelToken(p.ID):
-		token, err := a.fetchTunnelTokenIfNeeded(in, "")
-		if err != nil {
-			return PublishedServiceView{}, a.describe(err)
-		}
-		if err := a.publisher.SetTunnelToken(p.ID, token); err != nil {
-			return PublishedServiceView{}, a.describe(err)
+	if in.Provider != domain.PublishProviderNgrok {
+		switch {
+		case strings.TrimSpace(input.TunnelToken) != "":
+			if err := a.publisher.SetTunnelToken(p.ID, strings.TrimSpace(input.TunnelToken)); err != nil {
+				return PublishedServiceView{}, a.describe(err)
+			}
+		case input.FetchTunnelToken || !a.publisher.HasTunnelToken(p.ID):
+			token, err := a.fetchTunnelTokenIfNeeded(in, "")
+			if err != nil {
+				return PublishedServiceView{}, a.describe(err)
+			}
+			if err := a.publisher.SetTunnelToken(p.ID, token); err != nil {
+				return PublishedServiceView{}, a.describe(err)
+			}
 		}
 	}
 	a.log.Info("Updated published service %q", p.Name)
@@ -214,7 +240,9 @@ func (a *App) DeletePublishedService(serviceID string) error {
 	if err != nil {
 		return a.describe(err)
 	}
-	_ = a.publisher.DeleteTunnelToken(profile.SecretRef)
+	if profile.SecretRef != "" {
+		_ = a.publisher.DeleteTunnelToken(profile.SecretRef)
+	}
 	if err := a.publisher.DeleteProfile(serviceID); err != nil {
 		return a.describe(err)
 	}
@@ -225,10 +253,21 @@ func (a *App) DeletePublishedService(serviceID string) error {
 
 // RecordPublicationConsent stores user acknowledgement for the current revision.
 func (a *App) RecordPublicationConsent(input PublicationConsentInput) (PublishedServiceView, error) {
-	if !input.AcknowledgePublication || !input.AcknowledgeTunnelRoutes {
-		return PublishedServiceView{}, errors.New("both publication acknowledgements are required")
+	profile, err := a.publisher.Profile(input.ServiceID)
+	if err != nil {
+		return PublishedServiceView{}, a.describe(err)
 	}
-	if err := a.publisher.RecordConsent(input.ServiceID, input.AcknowledgeTunnelRoutes); err != nil {
+	if !input.AcknowledgePublication {
+		return PublishedServiceView{}, errors.New("publication risk acknowledgement is required")
+	}
+	if profile.Provider == domain.PublishProviderNgrok {
+		if !input.AcknowledgeExposureScope {
+			return PublishedServiceView{}, errors.New("ngrok exposure scope acknowledgement is required")
+		}
+	} else if !input.AcknowledgeTunnelRoutes {
+		return PublishedServiceView{}, errors.New("tunnel route acknowledgement is required for Cloudflare publications")
+	}
+	if err := a.publisher.RecordConsent(input.ServiceID, input.AcknowledgeTunnelRoutes, input.AcknowledgeExposureScope); err != nil {
 		return PublishedServiceView{}, a.describe(err)
 	}
 	p, err := a.publisher.Profile(input.ServiceID)
@@ -319,6 +358,13 @@ func (a *App) VerifyPublicEndpoint(serviceID string) (PublicEndpointVerifyView, 
 	return PublicEndpointVerifyView{State: state, Detail: detail}, nil
 }
 
+const ngrokAuthtokenDashboardURL = "https://dashboard.ngrok.com/get-started/your-authtoken"
+
+// OpenNgrokAuthtokenDashboard opens the ngrok page where users copy their account authtoken.
+func (a *App) OpenNgrokAuthtokenDashboard() error {
+	return application.Get().Browser.OpenURL(ngrokAuthtokenDashboardURL)
+}
+
 // OpenPublishedServiceURL opens the service's public HTTPS URL in the system
 // browser (window.open is a no-op inside the Wails webview).
 func (a *App) OpenPublishedServiceURL(serviceID string) error {
@@ -326,11 +372,42 @@ func (a *App) OpenPublishedServiceURL(serviceID string) error {
 	if err != nil {
 		return a.describe(err)
 	}
-	raw := profile.PublicURL()
+	confirmed := ""
+	if st, err := a.publisher.Status(serviceID); err == nil {
+		confirmed = st.Runtime.ConfirmedPublicURL
+	}
+	raw := domain.EffectivePublicURL(profile, confirmed)
 	if !strings.HasPrefix(raw, "https://") {
 		return fmt.Errorf("this service has no public URL")
 	}
 	return application.Get().Browser.OpenURL(raw)
+}
+
+// SetNgrokAuthtoken stores the ngrok account token in the OS credential store.
+func (a *App) SetNgrokAuthtoken(token string) error {
+	if a.publisher == nil {
+		return fmt.Errorf("published services are unavailable")
+	}
+	if security.IsEphemeralStore(a.secrets) {
+		return fmt.Errorf("ngrok requires the OS secure credential store")
+	}
+	return a.publisher.SetNgrokAuthtoken(strings.TrimSpace(token))
+}
+
+// HasNgrokAuthtoken reports whether an ngrok authtoken is saved.
+func (a *App) HasNgrokAuthtoken() bool {
+	if a.publisher == nil {
+		return false
+	}
+	return a.publisher.HasNgrokAuthtoken()
+}
+
+// DeleteNgrokAuthtoken removes the stored ngrok authtoken.
+func (a *App) DeleteNgrokAuthtoken() error {
+	if a.publisher == nil {
+		return fmt.Errorf("published services are unavailable")
+	}
+	return a.publisher.DeleteNgrokAuthtoken()
 }
 
 func (a *App) startPublishedAtLaunch() {

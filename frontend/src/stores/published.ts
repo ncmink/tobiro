@@ -86,11 +86,13 @@ export const usePublishedStore = defineStore('published', () => {
     await refresh()
   }
 
-  async function consent(serviceId: string) {
+  async function consent(serviceId: string, provider?: main.PublishedServiceView['provider']) {
+    const isNgrok = provider === 'ngrok'
     await RecordPublicationConsent({
       serviceId,
       acknowledgePublication: true,
-      acknowledgeTunnelRoutes: true,
+      acknowledgeTunnelRoutes: !isNgrok,
+      acknowledgeExposureScope: isNgrok,
     })
     await refresh()
   }

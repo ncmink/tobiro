@@ -30,7 +30,7 @@ func TestPublicationLifecycleWithFakeCloudflared(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps := NewProfileService(st)
-	mgr := NewManager(ps, security.NewMemoryStore("test"), logging.New())
+	mgr := NewManager(ps, security.NewMemoryStore("test"), "test", logging.New())
 	if err := mgr.Recover(); err != nil {
 		t.Fatal(err)
 	}

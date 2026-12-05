@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 
 import { CheckForUpdate, ClearLogs, GetLogs, GetUpdateSettings, SetAutoCheckUpdates } from '@/api'
 import type { logging } from '@/lib/bindings'
 import { EventsOn, ImportSSHKnownHostsFromUser } from '@/api'
+import BackButton from '@/components/BackButton.vue'
 import ProviderIcon from '@/components/ProviderIcon.vue'
 import { useTheme, type ThemePreference } from '@/lib/theme'
 import { useConnectionsStore } from '@/stores/connections'
@@ -190,15 +191,14 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
 
 <template>
   <div class="space-y-6">
-    <RouterLink :to="{ name: 'dashboard' }" class="back-link">
-      &larr; Connections
-    </RouterLink>
-
-    <header>
-      <h1 class="text-2xl font-bold text-ink">Settings</h1>
-      <p class="mt-1 text-sm text-ink-muted">
-        Tobiro {{ bootstrap?.version }} &middot; part of the biebie.net product family
-      </p>
+    <header class="flex items-center gap-3">
+      <BackButton :to="{ name: 'dashboard' }" />
+      <div class="min-w-0">
+        <h1 class="text-xl font-semibold text-ink">Settings</h1>
+        <p class="text-sm text-ink-muted">
+          Tobiro {{ bootstrap?.version }} &middot; part of the biebie.net product family
+        </p>
+      </div>
     </header>
 
     <div
@@ -281,7 +281,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
         <div v-if="activeTab === 'general'" class="mx-auto max-w-2xl space-y-8">
           <section aria-label="SSH host trust">
             <h2 class="text-base font-semibold text-ink">Trusted SSH hosts</h2>
-            <p class="my-2 text-sm text-ink-muted">Copy explicit host keys from ~/.ssh/known_hosts into Tobiro. A conflicting, marked, hashed or pattern record stops the whole import.</p>
+            <p class="my-2 text-sm text-ink-muted">Import host keys from <span class="font-mono">~/.ssh/known_hosts</span>.</p>
             <button type="button" class="btn-ghost" :disabled="importing" @click="importTrust">Import trusted hosts</button>
             <p role="status" class="mt-2 text-sm text-ink">{{ trustMessage }}</p>
           </section>
@@ -289,7 +289,6 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 id="appearance-heading" class="text-base font-semibold text-ink">Appearance</h2>
-                <p class="mt-1 text-sm text-ink-muted">Choose how Tobiro looks on this device.</p>
               </div>
               <span class="rounded-full bg-brand/10 px-3 py-1 text-xs font-medium text-brand">{{
                 resolved === 'dark' ? 'Dark' : 'Light'
@@ -332,16 +331,12 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
                 <span class="mt-1 block text-xs text-ink-muted">{{ theme.description }}</span>
               </button>
             </div>
-            <p class="mt-4 text-xs text-ink-faint">Your preference is saved automatically.</p>
           </section>
 
           <hr class="border-line" />
 
           <section aria-labelledby="updates-heading">
             <h2 id="updates-heading" class="text-base font-semibold text-ink">Updates</h2>
-            <p class="mt-1 text-sm text-ink-muted">
-              Tobiro checks GitHub Releases and installs signed updates in place when a newer version is available.
-            </p>
             <label class="mt-4 flex cursor-pointer items-start gap-3">
               <input
                 v-model="autoCheckUpdates"
@@ -349,7 +344,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
                 class="mt-1"
                 @change="onAutoCheckUpdatesChange(($event.target as HTMLInputElement).checked)"
               />
-              <span class="text-sm text-ink-muted">Check for updates automatically (about once a day)</span>
+              <span class="text-sm text-ink-muted">Check automatically once a day</span>
             </label>
             <button
               type="button"
@@ -374,12 +369,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
               </span>
               <p class="text-sm text-ink-muted">{{ bootstrap?.secretStatusText }}</p>
             </div>
-            <p class="mt-4 text-xs leading-relaxed text-ink-faint">
-              Passwords are held only by your operating system's credential store. Application data keeps
-              a reference to each secret, never the secret itself, and passwords are never sent to the
-              user interface.
-            </p>
-            <dl class="mt-3 space-y-2 text-xs">
+            <dl class="mt-4 space-y-2 text-xs">
               <div class="flex flex-wrap gap-x-2 gap-y-1">
                 <dt class="font-medium text-ink-muted">Keychain service</dt>
                 <dd class="font-mono text-ink-faint">Tobiro</dd>
@@ -401,10 +391,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 id="fill-shortcut-heading" class="text-base font-semibold text-ink">Fill login shortcut</h2>
-              <p class="mt-1 text-sm text-ink-muted">
-                Global shortcut while a supported VPN login window is open. Default is
-                {{ fillShortcut.display }}.
-              </p>
+              <p class="mt-1 text-sm text-ink-muted">Fills the VPN login window.</p>
             </div>
             <kbd class="rounded-lg border border-line-strong bg-surface-0 px-3 py-1.5 font-mono text-sm text-ink">
               {{ fillShortcut.shortcut?.display || fillShortcut.display }}
@@ -432,11 +419,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
             </label>
             <p v-if="savingShortcut" class="mt-2 text-xs text-ink-muted">Saving…</p>
           </div>
-          <p class="mt-2 text-xs text-ink-faint">
-            Click the field, then press your shortcut (for example ⌘⇧L). Use at least one modifier:
-            <span class="font-mono">cmd</span>, <span class="font-mono">ctrl</span>,
-            <span class="font-mono">option</span>, or <span class="font-mono">shift</span>.
-          </p>
+          <p class="mt-2 text-xs text-ink-faint">Click, then press keys with ⌘, ⌃, ⌥ or ⇧.</p>
 
           <div class="mt-4 flex flex-wrap gap-2">
             <button
@@ -465,9 +448,6 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
 
           <div class="mt-8 border-t border-line pt-6">
             <h3 class="text-sm font-semibold text-ink">Permissions</h3>
-            <p class="mt-1 text-xs text-ink-muted">
-              Required on macOS for the shortcut and for typing into vendor login windows.
-            </p>
             <div class="mt-4 flex flex-wrap items-center gap-3">
               <span
                 class="rounded-lg px-2.5 py-1 text-xs font-semibold"
@@ -521,9 +501,6 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
           <header class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-base font-semibold text-ink">VPN clients</h2>
-              <p class="mt-0.5 text-xs text-ink-muted">
-                What each installed client officially allows Tobiro to do.
-              </p>
             </div>
             <button
               type="button"
@@ -588,9 +565,7 @@ function capabilityList(provider: (typeof store.providerStatus)[number]) {
           <header class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-base font-semibold text-ink">Activity log</h2>
-              <p class="mt-0.5 text-xs text-ink-muted">
-                Passwords and one-time codes are redacted before anything is written here.
-              </p>
+              <p class="mt-0.5 text-xs text-ink-muted">Passwords and codes are redacted.</p>
             </div>
             <button
               type="button"

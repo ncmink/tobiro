@@ -446,14 +446,6 @@ function requestOpenNative(connection: main.ConnectionView) {
       </RouterLink>
 
       <div class="flex max-w-full flex-wrap items-center gap-2">
-        <span
-          v-if="sessions.anyConnected"
-          class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-ok/10 px-3 text-xs font-medium text-ok"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-ok" />
-          Tunnel active
-        </span>
-
         <div class="icon-toolbar">
           <button
             type="button"
@@ -528,13 +520,6 @@ function requestOpenNative(connection: main.ConnectionView) {
     </header>
 
     <div class="dashboard-toolbar">
-      <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter connection type">
-        <button v-for="option in filterOptions" :key="option.id" type="button"
-          class="filter-button" :class="{ 'filter-button--active': kindFilter === option.id }"
-          :aria-pressed="kindFilter === option.id" @click="kindFilter = option.id">
-          {{ option.label }} <span class="filter-count">{{ option.count }}</span>
-        </button>
-      </div>
       <div class="flex max-w-full flex-wrap items-center gap-2">
         <button
           v-if="parentIdsWithChildren.length"
@@ -584,7 +569,16 @@ function requestOpenNative(connection: main.ConnectionView) {
           {{ store.showHidden ? 'Hide' : 'Show' }} hidden ({{ store.hiddenCount }})
         </button>
 
-        <label class="relative min-w-0 max-w-full">
+        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter connection type">
+          <button v-for="option in filterOptions" :key="option.id" type="button"
+            class="filter-button" :class="{ 'filter-button--active': kindFilter === option.id }"
+            :aria-pressed="kindFilter === option.id" @click="kindFilter = option.id">
+            {{ option.label }} <span class="filter-count">{{ option.count }}</span>
+          </button>
+        </div>
+      </div>
+
+        <label class="relative ml-auto min-w-0 max-w-full">
           <svg aria-hidden="true" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path stroke-linecap="round" d="m16 16 4 4"/></svg>
         <input
           v-model="search"
@@ -594,7 +588,6 @@ function requestOpenNative(connection: main.ConnectionView) {
           class="no-drag min-w-0 w-64 max-w-full rounded-xl border border-line bg-surface-0 py-2.5 pr-3 pl-9 text-sm text-ink outline-none transition placeholder:text-ink-faint focus:border-brand"
         />
         </label>
-      </div>
     </div>
 
     <p v-if="store.error" class="rounded-xl bg-bad/10 px-4 py-3 text-sm text-bad">
@@ -638,7 +631,7 @@ function requestOpenNative(connection: main.ConnectionView) {
       </div>
       <h2 class="text-lg font-semibold text-ink">Your next connection starts here</h2>
       <p class="mx-auto mt-2 max-w-md text-sm text-ink-muted">
-        Add a VPN or SSH tunnel, then keep its accounts and connection status together here.
+        Add a VPN or SSH tunnel to get started.
       </p>
       <button
         type="button"
@@ -655,7 +648,7 @@ function requestOpenNative(connection: main.ConnectionView) {
     >
       <h2 class="text-lg font-semibold text-ink">Every connection is in a hidden group</h2>
       <p class="mx-auto mt-2 max-w-md text-sm text-ink-muted">
-        Nothing was deleted — the groups you work with are just out of the way right now.
+        Nothing was deleted — they're just hidden.
       </p>
       <button
         type="button"
